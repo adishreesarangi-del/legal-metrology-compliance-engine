@@ -1,0 +1,9 @@
+streamlit>=1.30
+rapidocr>=3.0.0
+onnxruntime>=1.16
+opencv-python-headless
+numpy
+Pillow
+pandas
+fpdf2>=2.7.9
+rapidfuzz
