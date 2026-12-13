@@ -7,3 +7,4 @@ Pillow
 pandas
 fpdf2>=2.7.9
 rapidfuzz
+google-genai
