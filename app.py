@@ -20,8 +20,9 @@ import streamlit as st
 from ocr_processor import (
     scan_product_sides, SPEED_PRESETS, DEFAULT_SPEED, DEFAULT_LABEL_WIDTH_MM, MIN_TEXT_HEIGHT_MM,
     LANG_MODES, DEFAULT_LANG_MODE, languages_for_mode, plain_mode_name, MAX_SIDES,
-    MODEL_ORDERS, DEFAULT_MODEL_ORDER, GeminiOCRError, gemini_status,
+    MODEL_ORDERS, DEFAULT_MODEL_ORDER, GeminiOCRError, gemini_status, SESSION_KEY_FIELD,
 )
+import ui_theme as ui          # UI / UX + motion layer (presentation only)
 from compliance_engine import (
     RULES,
     ALLERGEN_NAMES,
@@ -81,6 +82,7 @@ for key, default in {
     "history_selected": "",
     "history_limit": 12,
     "flash": None,
+    "dark_mode": False,
 }.items():
     if key not in st.session_state:
         st.session_state[key] = default
@@ -234,6 +236,7 @@ h1,h2,h3,h4,h5{letter-spacing:-.01em;}
 </style>
 """
 md(CSS)
+ui.inject_theme(bool(st.session_state.get("dark_mode", False)))
 
 
 def hero(title: str, subtitle: str):
@@ -304,11 +307,12 @@ def set_flash(kind: str, message: str):
     st.session_state["flash"] = (kind, message)
 
 
-def score_ring(pct: float, label: str = "Score") -> str:
+def score_ring(pct: float, label: str = "Score", celebrate: bool = False) -> str:
     pct = max(0.0, min(100.0, float(pct)))
     color = "#16a34a" if pct >= 85 else ("#f59e0b" if pct >= 50 else "#dc2626")
+    pop = '<div class="lm-check-pop" aria-hidden="true">\u2713</div>' if celebrate else ""
     return (f'<div class="lm-ringwrap"><div class="lm-ring" style="--t:{pct:g};--c:{color}"></div>'
-            f'<div class="lm-ringlabel"><div class="v">{pct:g}%</div><div class="l">{esc(label)}</div></div></div>')
+            f'<div class="lm-ringlabel"><div class="v">{pct:g}%</div><div class="l">{esc(label)}</div></div>{pop}</div>')
 
 
 def stepper(active: int) -> str:
@@ -332,7 +336,7 @@ def side_pills_html(label: str, passed: bool) -> str:
     return f'<span class="lm-chip">{badge(label, "neutral")}</span>'
 
 
-def rule_card_html(name: str, ref: str, passed: bool, value: str, found_label: str = "", status: str = "", confidence=None, reason: str = "") -> str:
+def rule_card_html(name: str, ref: str, passed: bool, value: str, found_label: str = "", status: str = "", confidence=None, reason: str = "", i: int = 0) -> str:
     stt = status or ("PASS" if passed else "FAIL")
     if stt == "PASS":
         cls, icon, btxt, btone = "ok", "\u2705", "Pass", "good"
@@ -341,9 +345,11 @@ def rule_card_html(name: str, ref: str, passed: bool, value: str, found_label: s
     else:
         cls, icon, btxt, btone = "fail", "\u274c", "Fail", "bad"
     side = side_pills_html(found_label, stt == "PASS")
-    conf = f'<div class="rf">Confidence: {float(confidence):.0%}</div>' if confidence is not None else ''
+    conf = (f'<div class="rf">Confidence: {float(confidence):.0%}</div>'
+            f'<div class="lm-conf" aria-hidden="true"><i style="width:{max(0.0, min(1.0, float(confidence))) * 100:.0f}%"></i></div>'
+            ) if confidence is not None else ''
     why = f'<div class="rf">{esc(reason)}</div>' if reason else ''
-    return (f'<div class="lm-rule {cls}"><div class="ic">{icon}</div>'
+    return (f'<div class="lm-rule {cls}" {ui.stagger_style(i)}><div class="ic">{icon}</div>'
             f'<div class="main"><div class="nm">{esc(name)}</div><div class="rf">{esc(ref)}</div>{conf}{why}</div>'
             f'<div class="val">{esc(value)}</div>'
             f'<div class="side">{side}</div>'
@@ -354,9 +360,9 @@ def allergen_chips_html(ing: dict) -> str:
     chips = []
     for a in ing.get("allergens", []):
         cls = "cos" if a.get("group") == "Cosmetic" else ""
-        chips.append(f'<span class="lm-allergen {cls}">{esc(a.get("icon", ""))} {esc(a["name"])}</span>')
+        chips.append(f'<span class="lm-allergen {cls}" {ui.stagger_style(len(chips))}>{esc(a.get("icon", ""))} {esc(a["name"])}</span>')
     for t in ing.get("traces", []):
-        chips.append(f'<span class="lm-allergen trace">May contain traces: {esc(t)}</span>')
+        chips.append(f'<span class="lm-allergen trace" {ui.stagger_style(len(chips))}>May contain traces: {esc(t)}</span>')
     return "".join(chips)
 
 
@@ -833,14 +839,16 @@ def render_manual_checklist(insp_code: str, key_prefix: str, officer: str):
     ticks = {}
     for idx, it in enumerate(items):
         default = it["manual"] if it["manual"] is not None else it["ocr_passed"]
-        c1, c2, c3 = st.columns([2.3, 2.6, 1.1])
+        c1, c2, c3 = st.columns([2.3, 2.2, 1.7])
         with c1:
             ticks[it["name"]] = st.checkbox(
                 f"{it['name']}  ({it['ref']})", value=bool(default), key=f"{key_prefix}_{insp_code}_{version}_t{idx}")
         with c2:
             st.markdown("OCR read: `" + str(it['ocr_value']).replace('`', "'") + "`")
         with c3:
-            md(badge("OCR detected", "good") if it["ocr_passed"] else badge("OCR missed", "bad"))
+            _ticked = bool(ticks[it["name"]])
+            _state = "passed" if _ticked else ("review" if it["ocr_passed"] else "violation")
+            md((badge("OCR detected", "good") if it["ocr_passed"] else badge("OCR missed", "bad")) + " " + ui.state_pill(_state))
 
     auto_expiry = insp.get("auto_expiry_status") or insp.get("expiry_status") or "UNKNOWN"
     current_override = insp.get("manual_expiry") or "AUTO"
@@ -860,15 +868,17 @@ def render_manual_checklist(insp_code: str, key_prefix: str, officer: str):
     n_ok = sum(1 for v in ticks.values() if v)
     projected_expiry = auto_expiry if expiry_choice == "AUTO" else expiry_choice
     projected_ok = n_ok == len(RULES) and projected_expiry != "EXPIRED"
+    flash = ui.flash_class(n_ok + (1 if projected_expiry == "EXPIRED" else 0))     # replays the flash on every change
     pcol1, pcol2 = st.columns([2, 1])
     with pcol1:
-        md(f'<div class="lm-card"><div class="lm-metric-label">Projected compliance score</div>'
+        md(f'<div class="lm-card lm-spot {flash}"><div class="lm-metric-label">Projected compliance score</div>'
            f'<div class="lm-metric-value">{round(n_ok / len(RULES) * 100, 1)}% &nbsp; ({n_ok} / {len(RULES)} verified)</div>'
            f'{progress_html(n_ok / len(RULES) * 100)}</div>')
     with pcol2:
         md(metric_card("Projected status", "COMPLIANT" if projected_ok else "NON-COMPLIANT",
                        "Expired stock can never be compliant" if projected_expiry == "EXPIRED" else
-                       f"Currently: {insp['compliance_status']}", "good" if projected_ok else "bad"))
+                       f"Currently: {insp['compliance_status']}", "good" if projected_ok else "bad"
+                       ).replace('class="lm-card', f'class="lm-card lm-spot {flash}', 1))
 
     if st.button("\U0001f4be Save Manual Verification & Update Compliance", type="primary",
                  key=f"{key_prefix}_{insp_code}_{version}_save"):
@@ -891,12 +901,17 @@ with st.sidebar:
     md('<div class="lm-card lm-tone-info" style="margin-bottom:.4rem">'
        '<div style="font-size:1.1rem;font-weight:800">\u2696\ufe0f Legal Metrology Portal</div>'
        '<div class="lm-metric-sub">Packaged Commodities Rules, 2011</div></div>')
-    with st.expander("\U0001f916 Gemini OCR model", expanded=False):
+    ui.render_dark_mode_toggle()
+    with st.expander("\U0001f916 Gemini OCR model", expanded=not gemini_status()[0]):
         st.selectbox(
             "Model order (primary \u2192 fallback)", list(MODEL_ORDERS.keys()),
             index=list(MODEL_ORDERS.keys()).index(DEFAULT_MODEL_ORDER), key="gemini_model_order",
             help="The first model reads the label; if its call fails or returns no text, the second one is used "
                  "automatically. Swap the order if your API key has no quota for the primary model (e.g. a free-tier key).")
+        st.text_input("Gemini API key (this session only)", type="password", key=SESSION_KEY_FIELD,
+                      placeholder="Paste your key here if it is not set elsewhere",
+                      help="Used only for this browser session and never written to disk. You can also set GEMINI_API_KEY "
+                           "as an environment variable, in .streamlit/secrets.toml or in a .env file.")
         _g_ok, _g_msg = gemini_status()
         if _g_ok:
             st.success(_g_msg)
@@ -936,8 +951,8 @@ else:
         selected_page = st.sidebar.radio("Inspector Console", [
             "\U0001f4ca Inspector Dashboard",
             "\U0001f50d Field Surveillance Scanner",
-            PAGE_HISTORY,
             "\U0001f5c2\ufe0f Inspector Monitoring",
+            PAGE_HISTORY,
             "\U0001f4d8 Guidelines & Surveillance SOP",
         ])
         if st.sidebar.button("\U0001f6aa Logout"):
@@ -945,6 +960,27 @@ else:
             st.session_state["inspector_name"] = ""
             st.rerun()
 
+_hdr_slot = st.empty()          # redrawn when a scan starts / finishes so the status pill is never stale
+
+
+def _draw_header(scanning: bool = False):
+    inspector_mode = access_mode != "\U0001f464 Consumer Access"
+    act = st.session_state.get("active_scan")
+    score = verdict = None
+    if act and ((act.get("role") == "Consumer") != inspector_mode):
+        rep_ = act.get("report") or {}
+        score = rep_.get("score")
+        verdict = rep_.get("overall_verdict") or ("COMPLIANT" if rep_.get("overall_compliant") else "NON_COMPLIANT")
+    anchors = []
+    if selected_page in ("\U0001f50d Product Scanner & Report", "\U0001f50d Field Surveillance Scanner"):
+        anchors = [("lm-step-upload", "1 \u00b7 Upload"), ("lm-step-scan", "2 \u00b7 Scan")]
+        if score is not None:
+            anchors.append(("lm-step-report", "3 \u00b7 Report"))
+    ui.render_sticky_header("inspector" if inspector_mode else "consumer", selected_page or "Officer sign-in",
+                            score, verdict, anchors, scanning=scanning, target=_hdr_slot)
+
+
+_draw_header()
 show_flash()
 
 
@@ -957,23 +993,25 @@ def run_full_scan(sides: list, angles: list, zooms: list, ocr_mode: str, speed_m
     """OCR every side, evaluate the product as one unit, log it and return the 'active scan' record."""
     languages = languages_for_mode(ocr_mode)
     plain = plain_mode_name(ocr_mode)
-    with st.status("Reading your product\u2026", expanded=True) as status:
-        def _progress(i, n):
-            status.write(f"\U0001f50e Reading Side {i} of {n} with Gemini Vision ({plain})\u2026")
+    _draw_header(scanning=True)          # status pill -> 'Scanning...'
+    with ui.scanning_overlay():          # instant skeleton + dims the other panels while Gemini works
+        with st.status("Reading your product\u2026", expanded=True) as status:
+            def _progress(i, n):
+                status.write(f"\U0001f50e Reading Side {i} of {n} with Gemini Vision ({plain})\u2026")
 
-        scan = scan_product_sides([data for _src, data in sides], angles, zooms, languages, speed_mode,
-                                  float(label_width_mm), on_progress=_progress,
-                                  model_order=st.session_state.get("gemini_model_order", DEFAULT_MODEL_ORDER))
-        model_used = scan.get("model_used") or "Gemini"
-        ocr_label = f"{plain} | Gemini Vision: {model_used}"
-        status.write(f"\U0001f916 Read with {model_used}" + (" (fallback model)" if scan.get("fallback_used") else ""))
-        status.write("\u2696\ufe0f Checking the 7 Rule 6 declarations across all sides\u2026")
-        report = check_compliance(scan["lines"], side_lines=scan["side_lines"])
-        status.write("\U0001f9ea Scanning the ingredient list for allergens\u2026")
-        diag = scan["diagnostics"]
-        insp_code = log_inspection(role_label, report, diag, image_count=len(scan["sides"]),
-                                   preview_image=sides[0][1], ocr_mode=ocr_label)
-        status.update(label=f"Scan complete \u2014 {len(scan['sides'])} side(s) read", state="complete", expanded=False)
+            scan = scan_product_sides([data for _src, data in sides], angles, zooms, languages, speed_mode,
+                                      float(label_width_mm), on_progress=_progress,
+                                      model_order=st.session_state.get("gemini_model_order", DEFAULT_MODEL_ORDER))
+            model_used = scan.get("model_used") or "Gemini"
+            ocr_label = f"{plain} | Gemini Vision: {model_used}"
+            status.write(f"\U0001f916 Read with {model_used}" + (" (fallback model)" if scan.get("fallback_used") else ""))
+            status.write("\u2696\ufe0f Checking the 7 Rule 6 declarations across all sides\u2026")
+            report = check_compliance(scan["lines"], side_lines=scan["side_lines"])
+            status.write("\U0001f9ea Scanning the ingredient list for allergens\u2026")
+            diag = scan["diagnostics"]
+            insp_code = log_inspection(role_label, report, diag, image_count=len(scan["sides"]),
+                                       preview_image=sides[0][1], ocr_mode=ocr_label)
+            status.update(label=f"Scan complete \u2014 {len(scan['sides'])} side(s) read", state="complete", expanded=False)
 
     st.session_state["last_scan_report"] = report
     st.session_state["last_scan_image"] = sides[0][1]          # offered as evidence in Consumer Complaints
@@ -1002,8 +1040,8 @@ def render_scan_results(active: dict, is_inspector: bool):
     r1, r2 = st.columns([1, 2.6])
     ring_tone = "good" if report["score"] >= 85 else ("warn" if report["score"] >= 50 else "bad")
     with r1:
-        md(f'<div class="lm-card lm-tone-{ring_tone}" style="text-align:center">'
-           f'{score_ring(report["score"], "Compliance")}'
+        md(f'<div class="lm-card lm-spot lm-tone-{ring_tone}" style="text-align:center">'
+           f'{score_ring(report["score"], "Compliance", celebrate=(verdict == "COMPLIANT" and report["score"] >= 100))}'
            f'<div class="lm-metric-sub">{report["passed_count"]} of {report["total_count"]} declarations passed</div>'
            f'<div class="lm-metric-sub">Coverage: {coverage}% auto-decided</div></div>')
     with r2:
@@ -1023,8 +1061,8 @@ def render_scan_results(active: dict, is_inspector: bool):
         else:
             verdict_tone, verdict_txt = "warn", "\u26a0\ufe0f NEEDS REVIEW (Insufficient Evidence)"
         pill_html = "".join(f'<span class="lm-chip">{p}</span>' for p in pills)
-        md(f'<div class="lm-card lm-tone-{verdict_tone}"><div class="lm-metric-label">Overall verdict (all sides combined)</div>'
-           f'<div class="lm-metric-value" style="font-size:1.9rem">{verdict_txt}</div>'
+        md(f'<div class="lm-card lm-spot lm-tone-{verdict_tone}"><div class="lm-metric-label">Overall verdict (all sides combined)</div>'
+           f'<div class="lm-metric-value lm-verdict lm-verdict-{verdict_tone}" style="font-size:1.9rem">{verdict_txt}</div>'
            f'<div class="lm-metric-sub">{len(report.get("violations", []))} violation(s) • {insufficient} insufficient-evidence item(s) • coverage {coverage}%</div>'
            f'<div style="margin-top:.5rem">{pill_html}</div></div>')
 
@@ -1071,9 +1109,12 @@ def render_scan_results(active: dict, is_inspector: bool):
         left, right = st.columns([1.6, 1])
         with left:
             st.markdown("##### 7 Mandatory Declarations \u2014 and the side each was found on")
-            for name, info in report["checks"].items():
+            for idx, (name, info) in enumerate(report["checks"].items()):
+                head = ui.cluster_heading(idx)
+                if head:
+                    md(head)
                 md(rule_card_html(name, info["rule_ref"], info["passed"], info["extracted_value"], info.get("found_label", ""),
-                                  status=info.get("status",""), confidence=info.get("confidence"), reason=info.get("reason","")))
+                                  status=info.get("status",""), confidence=info.get("confidence"), reason=info.get("reason",""), i=idx))
         with right:
             st.markdown("##### Package Summary")
             checks = report["checks"]
@@ -1206,31 +1247,32 @@ def render_scanner_module(role_label: str, is_inspector: bool):
          "flags allergens and checks expiry safety.")
     steps_slot = st.empty()
 
-    c1, c2, c3, c4 = st.columns([1.5, 1, 1, 1])
-    with c1:
-        ocr_mode = st.selectbox("OCR Language Mode", list(LANG_MODES.keys()),
-                                index=list(LANG_MODES.keys()).index(DEFAULT_LANG_MODE),
-                                help="Tells Gemini which scripts to expect. Gemini reads every script it sees (English, Hindi, "
-                                     "Kannada ...) verbatim, so no language packs are downloaded.")
-    with c2:
-        speed_mode = st.selectbox("Scan Detail", list(SPEED_PRESETS.keys()),
-                                  index=list(SPEED_PRESETS.keys()).index(DEFAULT_SPEED),
-                                  help="Sets the image resolution sent to Gemini and how hard it hunts for faint dates. "
-                                       "Fast = quickest / cheapest. Detailed = best for tiny print on curved tubs.")
-    with c3:
-        zoom_percent = st.slider("Crop Background (%)", 0, 40, 0, step=5,
-                                 help="Trims the photo edges. Keep at 0 unless background clutter confuses the scan: "
-                                      "anything printed near an edge (MRP, product name) is cut off when you crop.")
-    with c4:
-        manual_angle = st.slider("Rotation (\u00b0)", -90, 90, 0, step=5)
+    with st.expander("\u2699\ufe0f Scan settings: language, detail, crop & rotation", expanded=False):
+        c1, c2, c3, c4 = st.columns([1.5, 1, 1, 1])
+        with c1:
+            ocr_mode = st.selectbox("OCR Language Mode", list(LANG_MODES.keys()),
+                                    index=list(LANG_MODES.keys()).index(DEFAULT_LANG_MODE),
+                                    help="Tells Gemini which scripts to expect. Gemini reads every script it sees (English, Hindi, "
+                                         "Kannada ...) verbatim, so no language packs are downloaded.")
+        with c2:
+            speed_mode = st.selectbox("Scan Detail", list(SPEED_PRESETS.keys()),
+                                      index=list(SPEED_PRESETS.keys()).index(DEFAULT_SPEED),
+                                      help="Sets the image resolution sent to Gemini and how hard it hunts for faint dates. "
+                                           "Fast = quickest / cheapest. Detailed = best for tiny print on curved tubs.")
+        with c3:
+            zoom_percent = st.slider("Crop Background (%)", 0, 40, 0, step=5,
+                                     help="Trims the photo edges. Keep at 0 unless background clutter confuses the scan: "
+                                          "anything printed near an edge (MRP, product name) is cut off when you crop.")
+        with c4:
+            manual_angle = st.slider("Rotation (\u00b0)", -90, 90, 0, step=5)
 
     # ------------------------- Step 1: add every side ---------------------------------------------------------
-    md('<div class="lm-sec"><span class="n">1</span>Add every side of the product</div>')
+    md('<div class="lm-sec" id="lm-step-upload"><span class="n">1</span>Add every side of the product</div>')
     tab_upload, tab_camera = st.tabs(["\U0001f4c1 Upload Photos", "\U0001f4f7 Scan with Camera"])
     with tab_upload:
         uploads = st.file_uploader(
             "Upload one or more photos of the SAME product (Front label, Back label, Side panel / Lid)",
-            type=["jpg", "jpeg", "png"], accept_multiple_files=True, key="side_uploader",
+            type=["jpg", "jpeg", "png", "webp"], accept_multiple_files=True, key="side_uploader",
             help="MRP and expiry are often on the front or lid; ingredients, manufacturer and customer care on the back.")
     with tab_camera:
         st.caption("Use your laptop webcam or phone camera (the browser asks for permission). Capture a side, add it, "
@@ -1289,7 +1331,7 @@ def render_scanner_module(role_label: str, is_inspector: bool):
     fresh = bool(active) and active["sig"] == sig and active["role"] == role_label
 
     # ------------------------- Step 2: run ---------------------------------------------------------------------
-    md('<div class="lm-sec"><span class="n">2</span>Run the AI scan</div>')
+    md('<div class="lm-sec" id="lm-step-scan"><span class="n">2</span>Run the AI scan</div>')
     b1, b2 = st.columns([1.4, 2.6])
     gemini_ready, gemini_msg = gemini_status()
     if not gemini_ready:
@@ -1304,6 +1346,7 @@ def render_scanner_module(role_label: str, is_inspector: bool):
         b2.caption(f"Ready: {n} side(s) \u00b7 {plain_mode_name(ocr_mode)} \u00b7 {speed_mode} \u00b7 Gemini Vision")
 
     if run_clicked and n and not fresh:
+        steps_slot.markdown(_h(stepper(2)), unsafe_allow_html=True)       # step 2 is visibly 'active' while scanning
         try:
             active = run_full_scan(sides, angles, zooms, ocr_mode, speed_mode, label_width_mm, role_label, sig)
         except GeminiOCRError as exc:
@@ -1313,6 +1356,8 @@ def render_scanner_module(role_label: str, is_inspector: bool):
         else:
             st.session_state["active_scan"] = active
             fresh = True
+        finally:
+            _draw_header()                                                # status pill reflects the new scan (or the failure)
 
     # ------------------------- Step 3: results -----------------------------------------------------------------
     if active is None:
@@ -1324,7 +1369,7 @@ def render_scanner_module(role_label: str, is_inspector: bool):
         return
 
     steps_slot.markdown(_h(stepper(3 if fresh else 2)), unsafe_allow_html=True)
-    md('<div class="lm-sec"><span class="n">3</span>Report, allergens &amp; PDF</div>')
+    md('<div class="lm-sec" id="lm-step-report"><span class="n">3</span>Report, allergens &amp; PDF</div>')
     if n and not fresh:
         st.info("Photos or settings changed since this report. Press **Run AI Scan** to refresh it.")
     elif n == 0:
@@ -1340,7 +1385,7 @@ def render_scanner_module(role_label: str, is_inspector: bool):
 # SCAN HISTORY VAULT
 # ==============================================================================
 
-def _history_card(insp: dict) -> str:
+def _history_card(insp: dict, i: int = 0) -> str:
     import os
     path = insp.get("preview_image_path") or ""
     uri = ""
@@ -1356,7 +1401,7 @@ def _history_card(insp: dict) -> str:
         chips += f'<span class="lm-allergen none" style="font-size:.72rem;padding:.12rem .5rem">+{len(allergens) - 4}</span>'
     status = insp.get("compliance_status") or "-"
     sides = int(insp.get("image_count") or 1)
-    return (f'<div class="lm-hcard">{img}<div class="body"><div class="ttl">{esc(insp.get("product_name") or "Unidentified product")}</div>'
+    return (f'<div class="lm-hcard" {ui.stagger_style(i)}>{img}<div class="body"><div class="ttl">{esc(insp.get("product_name") or "Unidentified product")}</div>'
             f'<div class="meta">{esc(insp.get("inspection_code"))} \u00b7 {esc(insp.get("timestamp"))} \u00b7 {sides} side{"s" if sides != 1 else ""}</div>'
             f'<div>{badge(status, status_tone(status))} {badge(str(insp.get("score") or 0) + "%", "info")} {exp_badge}</div>'
             f'<div style="margin-top:.4rem">{chips}</div></div></div>')
@@ -1419,11 +1464,14 @@ def render_history_detail(code: str, is_inspector: bool):
 
     t1, t2, t3 = st.tabs(["\U0001f4dc 7-Rule Breakdown", "\U0001f9ea Ingredients & Allergens", "\U0001f6a8 Violations & Review"])
     with t1:
-        for it in items:
+        for idx, it in enumerate(items):
             passed, value = it["ocr_passed"], it["ocr_value"]
             if insp.get("manual_verified") and it["manual"] is not None:
                 passed = bool(it["manual"])
-            md(rule_card_html(it["name"], it["ref"], passed, value, it.get("found_label", "")))
+            head = ui.cluster_heading(idx)
+            if head:
+                md(head)
+            md(rule_card_html(it["name"], it["ref"], passed, value, it.get("found_label", ""), i=idx))
         if insp.get("manual_verified"):
             st.caption(f"Manually verified by {insp.get('manual_verified_by')} on {insp.get('manual_verified_at')}.")
     with t2:
@@ -1450,7 +1498,7 @@ def render_history_page(is_inspector: bool):
         return
 
     f1, f2, f3, f4 = st.columns([2, 1.1, 1.1, 1.3])
-    query = f1.text_input("Search", placeholder="Product, ID, ingredient, allergen\u2026", key="hist_q")
+    query = f1.text_input("Search", placeholder="Product, ID, price, date, ingredient, allergen\u2026", key="hist_q")
     compliance = f2.selectbox("Compliance", ["All", "Compliant", "Non-Compliant"], key="hist_c")
     expiry = f3.selectbox("Expiry", ["All", "SAFE", "EXPIRED", "UNKNOWN"], key="hist_e",
                           format_func=lambda v: {"SAFE": "Not expired", "EXPIRED": "Expired", "UNKNOWN": "Unknown"}.get(v, v))
@@ -1468,9 +1516,20 @@ def render_history_page(is_inspector: bool):
             date_from, date_to = picked[0].isoformat(), picked[1].isoformat()
 
     everything = search_scan_history(include_inspector=is_inspector)
-    rows = search_scan_history(query, compliance, expiry, allergen, include_inspector=is_inspector,
-                               only_codes=st.session_state["session_scan_codes"] if only_session else None,
-                               sort=sort, date_from=date_from, date_to=date_to)
+    _hist_kw = dict(include_inspector=is_inspector,
+                    only_codes=st.session_state["session_scan_codes"] if only_session else None, sort=sort)
+    rows = search_scan_history(query, compliance, expiry, allergen, date_from=date_from, date_to=date_to, **_hist_kw)
+    if not rows and (query or "").strip():
+        # Postel's law: if the typed text finds nothing, try the usual alternative spellings of an ID, date or price
+        for alt in ui.history_query_fallbacks(query):
+            if "date_from" in alt and (date_from or date_to):
+                continue                                    # an explicit date filter always wins
+            rows = search_scan_history(alt["query"], compliance, expiry, allergen,
+                                       date_from=alt.get("date_from", date_from), date_to=alt.get("date_to", date_to),
+                                       **_hist_kw)
+            if rows:
+                st.caption(f"\U0001f50e No exact match for \u201c{query}\u201d, so the closest interpretation is shown.")
+                break
 
     total = len(everything)
     k1, k2, k3, k4 = st.columns(4)
@@ -1496,9 +1555,9 @@ def render_history_page(is_inspector: bool):
     for start in range(0, min(len(rows), limit), 3):
         chunk = rows[start:min(start + 3, limit)]
         cols = st.columns(3)
-        for col, insp in zip(cols, chunk):
+        for j, (col, insp) in enumerate(zip(cols, chunk)):
             with col:
-                md(_history_card(insp))
+                md(_history_card(insp, start + j))
                 b1, b2 = st.columns([2, 1])
                 with b1:
                     if st.button("📄 Open report & PDF", key=f"hist_open_{insp['inspection_code']}", use_container_width=True):
@@ -1586,8 +1645,8 @@ elif selected_page == "\U0001f4e2 Consumer Complaints & Feedback":
                     st.image(scan_img, caption="Label you just scanned", width=200)
                 with ev_b:
                     use_scan = st.checkbox("Attach the label image I just scanned as evidence", value=True)
-            evidence_file = st.file_uploader("Or upload a photo of the non-compliant label (JPG / PNG)",
-                                             type=["jpg", "jpeg", "png"], key="complaint_evidence_upload")
+            evidence_file = st.file_uploader("Or upload a photo of the non-compliant label (JPG / PNG / WEBP)",
+                                             type=["jpg", "jpeg", "png", "webp"], key="complaint_evidence_upload")
 
             if st.form_submit_button("Submit Official Complaint", type="primary"):
                 if c_name and c_contact and prod_name and seller_brand and desc:
@@ -1605,10 +1664,12 @@ elif selected_page == "\U0001f4e2 Consumer Complaints & Feedback":
                     st.error("Please fill in all required fields marked with *.")
 
     with t_track:
-        search_id = st.text_input("Enter Complaint Tracking ID (e.g., CMP-1001)")
+        search_id = st.text_input("Enter Complaint Tracking ID (e.g., CMP-1001)",
+                                  placeholder="CMP-1001, cmp 1001 or just 1001 (your phone / e-mail also works)")
         if search_id:
-            record = get_complaint_by_id(search_id)
-            if record:
+            record = get_complaint_by_id(ui.normalize_complaint_id(search_id)) or get_complaint_by_id(search_id)
+            matches = [record] if record else ui.find_complaints_by_contact(search_id, get_all_complaints())[:3]
+            for record in matches:
                 md(f'<div class="lm-card lm-tone-{status_tone(record["status"])}">'
                    f'<div class="lm-metric-label">Complaint {esc(record["complaint_id"])}</div>'
                    f'<div class="lm-metric-value">{badge(record["status"], status_tone(record["status"]))}</div>'
@@ -1621,7 +1682,7 @@ elif selected_page == "\U0001f4e2 Consumer Complaints & Feedback":
                 own_evidence = get_evidence_bytes(record.get("evidence_path"))
                 if own_evidence:
                     st.image(own_evidence, caption="Photo evidence submitted with this complaint", width=320)
-            else:
+            if not matches:
                 st.warning("No complaint found with that ID. Please check and try again.")
         st.markdown("##### Recent Public Complaint Registry")
         all_c = get_all_complaints()
