@@ -7,7 +7,7 @@ Features:
   - Uses the official `google-genai` SDK:  from google import genai / from google.genai import types
   - Primary model + automatic fallback model (default: gemini-3.1-flash-lite -> gemini-4-hydrogen).
     The order can be swapped from the app sidebar or with the constants below (useful for free-tier keys).
-  - API key is read from the GEMINI_API_KEY environment variable or st.secrets (never hard-coded, never logged)
+  - API key comes from the sidebar field, GEMINI_API_KEY / GOOGLE_API_KEY, st.secrets or .env (never hard-coded, never logged)
   - Verbatim transcription of printed / curved / stamped / dot-matrix / multilingual (English, Hindi, Kannada) text
   - One transcribed line + legibility score + tight bounding box per printed line (structured JSON), with a plain-text
     parsing fallback if the model ever replies with unstructured text
@@ -157,15 +157,62 @@ def _redact(text) -> str:
     return _KEY_RE.sub("[redacted-key]", str(text))
 
 
+_KEY_NAMES = ("GEMINI_API_KEY", "GOOGLE_API_KEY")
+SESSION_KEY_FIELD = "gemini_api_key_input"        # st.session_state key of the sidebar field (this session only)
+
+
+def _clean_key(value) -> str:
+    """Strips blanks and the quotes Windows 'set VAR="..."' / .env files often leave around a key."""
+    return str(value or "").strip().strip('"').strip("'").strip()
+
+
+def _dotenv_value(name: str) -> str:
+    """Reads NAME=value from a .env file in the working folder or next to this file (no extra package needed)."""
+    for folder in (os.getcwd(), os.path.dirname(os.path.abspath(__file__))):
+        try:
+            with open(os.path.join(folder, ".env"), encoding="utf-8-sig") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    k, v = line.split("=", 1)
+                    k = k.strip()
+                    if k.lower().startswith("export "):
+                        k = k[7:].strip()
+                    if k == name and _clean_key(v):
+                        return _clean_key(v)
+        except OSError:
+            continue
+    return ""
+
+
 def get_api_key() -> str:
-    """GEMINI_API_KEY from the environment first, then Streamlit secrets. Returns '' when not configured."""
-    key = (os.environ.get("GEMINI_API_KEY") or "").strip()
-    if key:
-        return key
+    """
+    Gemini API key, first match wins: key typed in the sidebar (this session only) -> environment variable
+    (GEMINI_API_KEY, GOOGLE_API_KEY) -> Streamlit secrets -> .env file. Returns '' when none is configured.
+    """
     try:
-        return str(st.secrets.get("GEMINI_API_KEY", "") or "").strip()
-    except Exception:                          # no secrets.toml, or Streamlit not fully initialised
-        return ""
+        typed = _clean_key(st.session_state.get(SESSION_KEY_FIELD, ""))
+    except Exception:
+        typed = ""
+    if typed:
+        return typed
+    for name in _KEY_NAMES:
+        val = _clean_key(os.environ.get(name))
+        if val:
+            return val
+    for name in _KEY_NAMES:
+        try:
+            val = _clean_key(st.secrets.get(name, ""))
+        except Exception:                          # no secrets.toml, or Streamlit not fully initialised
+            val = ""
+        if val:
+            return val
+    for name in _KEY_NAMES:
+        val = _dotenv_value(name)
+        if val:
+            return val
+    return ""
 
 
 def gemini_status() -> tuple:
@@ -173,8 +220,8 @@ def gemini_status() -> tuple:
     if _GENAI_IMPORT_ERROR is not None:
         return False, "The google-genai package is not installed. Run:  pip install -U google-genai"
     if not get_api_key():
-        return False, ("GEMINI_API_KEY is not set. Add it as an environment variable or in .streamlit/secrets.toml "
-                       "(GEMINI_API_KEY = \"...\"), then restart the app.")
+        return False, ("No Gemini API key found. Open the sidebar \u2192 \U0001f916 Gemini OCR model and paste your key, "
+                       "or set GEMINI_API_KEY (environment variable, .streamlit/secrets.toml or .env) and restart the app.")
     return True, "Gemini API key found."
 
 
@@ -194,7 +241,7 @@ def _get_client():
         raise GeminiOCRError("The google-genai package is not installed. Run:  pip install -U google-genai")
     key = get_api_key()
     if not key:
-        raise GeminiOCRError("GEMINI_API_KEY is not set. Add it as an environment variable or to .streamlit/secrets.toml.")
+        raise GeminiOCRError("No Gemini API key found. Paste it in the sidebar (Gemini OCR model) or set GEMINI_API_KEY.")
     with _CLIENT_LOCK:
         client = _CLIENTS.get(key)
         if client is None:
