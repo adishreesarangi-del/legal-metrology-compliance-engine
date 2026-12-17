@@ -20,8 +20,9 @@ import streamlit as st
 from ocr_processor import (
     scan_product_sides, SPEED_PRESETS, DEFAULT_SPEED, DEFAULT_LABEL_WIDTH_MM, MIN_TEXT_HEIGHT_MM,
     LANG_MODES, DEFAULT_LANG_MODE, languages_for_mode, plain_mode_name, MAX_SIDES,
-    MODEL_ORDERS, DEFAULT_MODEL_ORDER, GeminiOCRError, gemini_status,
+    MODEL_ORDERS, DEFAULT_MODEL_ORDER, GeminiOCRError, gemini_status, SESSION_KEY_FIELD,
 )
+import ui_theme as ui          # UI / UX + motion layer (presentation only)
 from compliance_engine import (
     RULES,
     ALLERGEN_NAMES,
@@ -39,6 +40,7 @@ from compliance_engine import (
     parse_inspection_checks,
     parse_inspection_ingredients,
     parse_inspection_safety,
+    parse_inspection_fssai,
     needs_manual_review,
     save_manual_verification,
     search_scan_history,
@@ -81,6 +83,7 @@ for key, default in {
     "history_selected": "",
     "history_limit": 12,
     "flash": None,
+    "dark_mode": False,
 }.items():
     if key not in st.session_state:
         st.session_state[key] = default
@@ -114,7 +117,7 @@ footer{visibility:hidden;}
 h1,h2,h3,h4,h5{letter-spacing:-.01em;}
 
 /* ---------- hero ---------- */
-.lm-hero{position:relative;overflow:hidden;background:linear-gradient(135deg,#1e3a8a 0%,#2563eb 52%,#06b6d4 100%);color:#fff;padding:1.45rem 1.7rem;border-radius:22px;margin-bottom:1.1rem;box-shadow:0 14px 34px rgba(37,99,235,.28);}
+.lm-hero{position:relative;overflow:hidden;background:var(--hero-grad,linear-gradient(135deg,#18181B 0%,#27272A 55%,#047857 100%));color:#fff;padding:1.45rem 1.7rem;border-radius:22px;margin-bottom:1.1rem;box-shadow:0 14px 34px var(--hero-shadow,rgba(24,24,27,.28));}
 .lm-hero:before{content:"";position:absolute;right:-60px;top:-70px;width:240px;height:240px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.28),rgba(255,255,255,0) 70%);}
 .lm-hero h1{color:#fff;font-size:1.65rem;margin:0;padding:0;line-height:1.25;font-weight:800;}
 .lm-hero p{color:rgba(255,255,255,.9);margin:.4rem 0 0 0;font-size:.97rem;max-width:62rem;}
@@ -126,9 +129,9 @@ h1,h2,h3,h4,h5{letter-spacing:-.01em;}
 .lm-metric-value{font-size:1.5rem;font-weight:800;line-height:1.25;margin:.15rem 0;word-break:break-word;}
 .lm-metric-sub{font-size:.8rem;opacity:.78;}
 .lm-tone-good{border-left:6px solid #16a34a;}
-.lm-tone-bad{border-left:6px solid #dc2626;}
-.lm-tone-warn{border-left:6px solid #f59e0b;}
-.lm-tone-info{border-left:6px solid #2563eb;}
+.lm-tone-bad{border-left:6px solid #DC2626;}
+.lm-tone-warn{border-left:6px solid #D97706;}
+.lm-tone-info{border-left:6px solid var(--brand-accent,#047857);}
 .lm-tone-neutral{border-left:6px solid #94a3b8;}
 
 /* ---------- pill badges ---------- */
@@ -136,7 +139,7 @@ h1,h2,h3,h4,h5{letter-spacing:-.01em;}
 .lm-good{background:#dcfce7;color:#166534;}
 .lm-warn{background:#fef3c7;color:#92400e;}
 .lm-bad{background:#fee2e2;color:#991b1b;}
-.lm-info{background:#dbeafe;color:#1e40af;}
+.lm-info{background:var(--brand-accent-light,#D1FAE5);color:var(--accent-text,#065F46);}
 .lm-neutral{background:#e5e7eb;color:#374151;}
 .lm-chip{display:inline-block;margin:.15rem .3rem .15rem 0;}
 .lm-allergen{display:inline-flex;align-items:center;gap:.35rem;margin:.2rem .35rem .2rem 0;padding:.32rem .8rem;border-radius:999px;font-weight:700;font-size:.86rem;background:#fff1f2;color:#9f1239;border:1px solid #fecdd3;box-shadow:0 2px 6px rgba(244,63,94,.12);}
@@ -151,12 +154,12 @@ h1,h2,h3,h4,h5{letter-spacing:-.01em;}
 .lm-step .n{flex:0 0 auto;width:2rem;height:2rem;border-radius:50%;display:grid;place-items:center;font-weight:800;background:rgba(128,128,128,.22);}
 .lm-step .t{font-weight:700;font-size:.9rem;line-height:1.2;}
 .lm-step .s{font-size:.74rem;opacity:.7;}
-.lm-step.active{border-color:#2563eb;background:linear-gradient(135deg,rgba(37,99,235,.14),rgba(6,182,212,.10));box-shadow:0 6px 18px rgba(37,99,235,.18);}
-.lm-step.active .n{background:linear-gradient(135deg,#2563eb,#06b6d4);color:#fff;}
+.lm-step.active{border-color:var(--brand-accent,#047857);background:linear-gradient(135deg,rgba(var(--accent-rgb,4,120,87),.14),rgba(var(--accent-rgb,4,120,87),.10));box-shadow:0 6px 18px rgba(var(--accent-rgb,4,120,87),.18);}
+.lm-step.active .n{background:linear-gradient(135deg,var(--brand-accent,#047857),var(--brand-accent-hover,#065F46));color:#fff;}
 .lm-step.done .n{background:#16a34a;color:#fff;}
 .lm-step.done{border-color:rgba(22,163,74,.45);}
 .lm-sec{display:flex;align-items:center;gap:.6rem;font-weight:800;font-size:1.08rem;margin:1.1rem 0 .5rem 0;}
-.lm-sec .n{width:1.75rem;height:1.75rem;border-radius:50%;display:grid;place-items:center;font-size:.85rem;color:#fff;background:linear-gradient(135deg,#2563eb,#06b6d4);}
+.lm-sec .n{width:1.75rem;height:1.75rem;border-radius:50%;display:grid;place-items:center;font-size:.85rem;color:#fff;background:linear-gradient(135deg,var(--brand-accent,#047857),var(--brand-accent-hover,#065F46));}
 
 /* ---------- animated score ring ---------- */
 @property --lm-p{syntax:'<number>';inherits:false;initial-value:0;}
@@ -174,7 +177,7 @@ h1,h2,h3,h4,h5{letter-spacing:-.01em;}
 .lm-banner .sub{font-size:.95rem;opacity:.95;margin-top:.15rem;}
 .lm-banner.safe{background:linear-gradient(135deg,#15803d,#22c55e);}
 .lm-banner.expired{background:linear-gradient(135deg,#991b1b,#ef4444);animation:lmPulse 2s ease-in-out infinite;}
-.lm-banner.unknown{background:linear-gradient(135deg,#b45309,#f59e0b);}
+.lm-banner.unknown{background:linear-gradient(135deg,#b45309,#D97706);}
 @keyframes lmPulse{0%,100%{box-shadow:0 8px 22px rgba(239,68,68,.30);}50%{box-shadow:0 8px 32px rgba(239,68,68,.65);}}
 
 /* ---------- progress bars, rules, tables ---------- */
@@ -183,8 +186,8 @@ h1,h2,h3,h4,h5{letter-spacing:-.01em;}
 @keyframes lmGrow{from{width:0;}}
 .lm-rule{display:flex;align-items:center;gap:.8rem;padding:.7rem .9rem;border-radius:14px;margin-bottom:.5rem;border:1px solid rgba(128,128,128,.22);background:rgba(128,128,128,.05);}
 .lm-rule.ok{border-left:5px solid #16a34a;}
-.lm-rule.fail{border-left:5px solid #dc2626;background:rgba(220,38,38,.06);}
-.lm-rule.review{border-left:5px solid #f59e0b;background:rgba(245,158,11,.07);}
+.lm-rule.fail{border-left:5px solid #DC2626;background:rgba(220,38,38,.06);}
+.lm-rule.review{border-left:5px solid #D97706;background:rgba(217,119,6,.07);}
 .lm-rule .ic{font-size:1.25rem;}
 .lm-rule .nm{font-weight:700;}
 .lm-rule .rf{font-size:.78rem;opacity:.7;}
@@ -194,7 +197,7 @@ h1,h2,h3,h4,h5{letter-spacing:-.01em;}
 .lm-kv{width:100%;border-collapse:collapse;}
 .lm-kv td{padding:.5rem .6rem;border-bottom:1px solid rgba(128,128,128,.2);vertical-align:top;}
 .lm-kv td:first-child{font-weight:700;width:38%;opacity:.85;}
-.lm-viol{border-left:5px solid #dc2626;background:rgba(220,38,38,.07);border-radius:12px;padding:.65rem .9rem;margin-bottom:.5rem;}
+.lm-viol{border-left:5px solid #DC2626;background:rgba(220,38,38,.07);border-radius:12px;padding:.65rem .9rem;margin-bottom:.5rem;}
 .lm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:.8rem;}
 .lm-ingtext{font-size:.9rem;line-height:1.55;padding:.7rem .9rem;border-radius:12px;background:rgba(128,128,128,.08);border:1px dashed rgba(128,128,128,.35);word-break:break-word;}
 .lm-sidehead{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-bottom:.3rem;}
@@ -211,14 +214,14 @@ h1,h2,h3,h4,h5{letter-spacing:-.01em;}
 /* ---------- tabs, buttons, sidebar, inputs ---------- */
 .stTabs [data-baseweb="tab-list"]{gap:.35rem;flex-wrap:wrap;}
 .stTabs [data-baseweb="tab"]{border-radius:12px 12px 0 0;padding:.5rem 1rem;transition:background .2s ease;}
-.stTabs [data-baseweb="tab"]:hover{background:rgba(37,99,235,.10);}
+.stTabs [data-baseweb="tab"]:hover{background:rgba(var(--accent-rgb,4,120,87),.10);}
 .stTabs [data-baseweb="tab-panel"]{animation:lmFade .35s ease;}
 @keyframes lmFade{from{opacity:0;transform:translateY(6px);}to{opacity:1;transform:none;}}
 .stButton>button,.stDownloadButton>button,.stFormSubmitButton>button{border-radius:12px;font-weight:700;transition:transform .15s ease,box-shadow .15s ease;}
 .stButton>button:hover,.stDownloadButton>button:hover,.stFormSubmitButton>button:hover{transform:translateY(-1px);box-shadow:0 6px 16px rgba(0,0,0,.18);}
-.stButton>button[kind="primary"],.stFormSubmitButton>button[kind="primary"]{background:linear-gradient(135deg,#2563eb,#0ea5e9);border:0;color:#fff;}
-[data-testid="stFileUploaderDropzone"]{border-radius:18px;border:2px dashed rgba(37,99,235,.45);background:rgba(37,99,235,.05);transition:background .2s ease,border-color .2s ease;}
-[data-testid="stFileUploaderDropzone"]:hover{background:rgba(37,99,235,.10);border-color:#2563eb;}
+.stButton>button[kind="primary"],.stFormSubmitButton>button[kind="primary"]{background:linear-gradient(135deg,var(--brand-accent,#047857),var(--brand-accent-hover,#065F46));border:0;color:#fff;}
+[data-testid="stFileUploaderDropzone"]{border-radius:18px;border:2px dashed rgba(var(--accent-rgb,4,120,87),.45);background:rgba(var(--accent-rgb,4,120,87),.05);transition:background .2s ease,border-color .2s ease;}
+[data-testid="stFileUploaderDropzone"]:hover{background:rgba(var(--accent-rgb,4,120,87),.10);border-color:var(--brand-accent,#047857);}
 [data-testid="stSidebar"] .stRadio label{border-radius:10px;padding:.15rem .3rem;}
 [data-testid="stImage"] img{border-radius:14px;}
 
@@ -234,6 +237,7 @@ h1,h2,h3,h4,h5{letter-spacing:-.01em;}
 </style>
 """
 md(CSS)
+ui.inject_theme(bool(st.session_state.get("dark_mode", False)))
 
 
 def hero(title: str, subtitle: str):
@@ -246,7 +250,7 @@ def badge(text: str, tone: str = "neutral") -> str:
 
 def progress_html(pct: float) -> str:
     pct = max(0.0, min(100.0, float(pct)))
-    color = "#16a34a" if pct >= 85 else ("#f59e0b" if pct >= 50 else "#dc2626")
+    color = "#16a34a" if pct >= 85 else ("#D97706" if pct >= 50 else "#DC2626")
     return f'<div class="lm-progress"><div style="width:{pct}%;background:{color}"></div></div>'
 
 
@@ -304,11 +308,12 @@ def set_flash(kind: str, message: str):
     st.session_state["flash"] = (kind, message)
 
 
-def score_ring(pct: float, label: str = "Score") -> str:
+def score_ring(pct: float, label: str = "Score", celebrate: bool = False) -> str:
     pct = max(0.0, min(100.0, float(pct)))
-    color = "#16a34a" if pct >= 85 else ("#f59e0b" if pct >= 50 else "#dc2626")
+    color = "#16a34a" if pct >= 85 else ("#D97706" if pct >= 50 else "#DC2626")
+    pop = '<div class="lm-check-pop" aria-hidden="true">\u2713</div>' if celebrate else ""
     return (f'<div class="lm-ringwrap"><div class="lm-ring" style="--t:{pct:g};--c:{color}"></div>'
-            f'<div class="lm-ringlabel"><div class="v">{pct:g}%</div><div class="l">{esc(label)}</div></div></div>')
+            f'<div class="lm-ringlabel"><div class="v">{pct:g}%</div><div class="l">{esc(label)}</div></div>{pop}</div>')
 
 
 def stepper(active: int) -> str:
@@ -332,7 +337,7 @@ def side_pills_html(label: str, passed: bool) -> str:
     return f'<span class="lm-chip">{badge(label, "neutral")}</span>'
 
 
-def rule_card_html(name: str, ref: str, passed: bool, value: str, found_label: str = "", status: str = "", confidence=None, reason: str = "") -> str:
+def rule_card_html(name: str, ref: str, passed: bool, value: str, found_label: str = "", status: str = "", confidence=None, reason: str = "", i: int = 0) -> str:
     stt = status or ("PASS" if passed else "FAIL")
     if stt == "PASS":
         cls, icon, btxt, btone = "ok", "\u2705", "Pass", "good"
@@ -341,9 +346,11 @@ def rule_card_html(name: str, ref: str, passed: bool, value: str, found_label: s
     else:
         cls, icon, btxt, btone = "fail", "\u274c", "Fail", "bad"
     side = side_pills_html(found_label, stt == "PASS")
-    conf = f'<div class="rf">Confidence: {float(confidence):.0%}</div>' if confidence is not None else ''
+    conf = (f'<div class="rf">Confidence: {float(confidence):.0%}</div>'
+            f'<div class="lm-conf" aria-hidden="true"><i style="width:{max(0.0, min(1.0, float(confidence))) * 100:.0f}%"></i></div>'
+            ) if confidence is not None else ''
     why = f'<div class="rf">{esc(reason)}</div>' if reason else ''
-    return (f'<div class="lm-rule {cls}"><div class="ic">{icon}</div>'
+    return (f'<div class="lm-rule {cls}" {ui.stagger_style(i)}><div class="ic">{icon}</div>'
             f'<div class="main"><div class="nm">{esc(name)}</div><div class="rf">{esc(ref)}</div>{conf}{why}</div>'
             f'<div class="val">{esc(value)}</div>'
             f'<div class="side">{side}</div>'
@@ -354,9 +361,9 @@ def allergen_chips_html(ing: dict) -> str:
     chips = []
     for a in ing.get("allergens", []):
         cls = "cos" if a.get("group") == "Cosmetic" else ""
-        chips.append(f'<span class="lm-allergen {cls}">{esc(a.get("icon", ""))} {esc(a["name"])}</span>')
+        chips.append(f'<span class="lm-allergen {cls}" {ui.stagger_style(len(chips))}>{esc(a.get("icon", ""))} {esc(a["name"])}</span>')
     for t in ing.get("traces", []):
-        chips.append(f'<span class="lm-allergen trace">May contain traces: {esc(t)}</span>')
+        chips.append(f'<span class="lm-allergen trace" {ui.stagger_style(len(chips))}>May contain traces: {esc(t)}</span>')
     return "".join(chips)
 
 
@@ -400,6 +407,48 @@ def ingredients_detail(ing: dict):
         st.dataframe(pd.DataFrame(rows), hide_index=True)
     st.caption("Keyword-based screening of OCR text (English, Hindi, Kannada) against FSSAI major food allergens and common "
                "cosmetic sensitivities. OCR can miss or misread words: always read the physical pack if you have an allergy.")
+
+
+def fssai_facility_card(fs):
+    """FSSAI Manufacturing Unit Check card (advisory; never affects the Rule 6 score)."""
+    if not isinstance(fs, dict) or not fs.get("status"):
+        md('<div class="lm-card lm-tone-neutral"><div class="lm-metric-label">\U0001f3ed FSSAI Manufacturing Unit Check</div>'
+           '<div class="lm-metric-sub">Not recorded for this older scan.</div></div>')
+        return
+    status = fs.get("status")
+    tone, title = {
+        "SHARED_ALLERGENS": ("warn", "⚠️ Shared-premises allergens found"),
+        "CLEAR": ("good", "✅ No additional shared allergens"),
+        "NOT_FOUND": ("info", "ℹ️ License not found in facility database"),
+        "NOT_APPLICABLE": ("neutral", "ℹ️ No FSSAI licence number on label"),
+    }.get(status, ("neutral", "ℹ️ FSSAI facility check unavailable"))
+    rows = []
+    for lic in fs.get("licenses") or []:
+        head = (badge("FSSAI " + str(lic.get("license_no", "")), "info") + " "
+                + badge(f"Side {lic.get('side', '-')}", "neutral"))
+        if lic.get("found"):
+            head += " " + badge(lic.get("license_type", ""), "neutral")
+            shared = lic.get("shared_allergens") or []
+            facility_all = lic.get("facility_allergens") or []
+            allergen_line = ("".join(f'<span class="lm-allergen trace">{esc(a)}</span>' for a in shared)
+                             if shared else badge("None beyond this product's own allergens" if facility_all
+                                                  else "No major allergens recorded", "good"))
+            rows.append(
+                f'<div style="margin-top:.55rem">{head}'
+                f'<table class="lm-kv" style="margin-top:.35rem">'
+                f'<tr><td>Manufacturing unit</td><td>{esc(lic.get("facility_name", ""))}</td></tr>'
+                f'<tr><td>Address</td><td>{esc(lic.get("address", ""))}</td></tr>'
+                f'<tr><td>Other products made here</td><td>{esc(", ".join(lic.get("product_lines") or []) or "-")}</td></tr>'
+                f'<tr><td>Allergens processed at this unit</td><td>{esc(", ".join(facility_all) or "None recorded")}</td></tr>'
+                f'<tr><td>Shared-premises allergens (not on this label)</td><td>{allergen_line}</td></tr>'
+                f'</table></div>')
+        else:
+            rows.append(f'<div style="margin-top:.55rem">{head} {badge("Not in facility database", "warn")}</div>')
+    md(f'<div class="lm-card lm-tone-{tone}"><div class="lm-metric-label">\U0001f3ed FSSAI Manufacturing Unit Check</div>'
+       f'<div class="lm-metric-value" style="font-size:1.15rem">{esc(title)}</div>'
+       f'<div class="lm-metric-sub">{esc(fs.get("message", ""))}</div>{"".join(rows)}'
+       f'<div class="lm-metric-sub" style="margin-top:.5rem">Prototype: facility data comes from a demo registry '
+       f'(fssai_registry.py), not from FSSAI. Advisory only; it does not change the Rule 6 score.</div></div>')
 
 
 @st.cache_data(show_spinner=False, max_entries=200)
@@ -548,6 +597,7 @@ def build_pdf_report(data: dict) -> bytes:
         pdf.set_font("Helvetica", "", 8)
         pdf.cell(89, 5, _pdf_safe(sub[:70]), align="C")
     pdf.set_text_color(0, 0, 0)
+    pdf.set_fill_color(255, 255, 255)          # stop the verdict-box colour leaking into every later table
     pdf.set_y(y0 + 29)
 
     rules = data["rules"]
@@ -640,6 +690,34 @@ def build_pdf_report(data: dict) -> bytes:
     else:
         pdf.multi_cell(0, 5, "Ingredient and allergen analysis was not recorded for this scan.", new_x="LMARGIN", new_y="NEXT")
 
+    # ---- FSSAI manufacturing unit check (advisory, demo registry) --------------------------------------------
+    section("FSSAI Manufacturing Unit Check")
+    fs = data.get("fssai")
+    if isinstance(fs, dict) and fs.get("status"):
+        pdf.set_font("Helvetica", "B", 10)
+        pdf.set_text_color(*{"SHARED_ALLERGENS": (180, 83, 9), "CLEAR": (21, 128, 61)}.get(fs["status"], (60, 60, 60)))
+        pdf.multi_cell(0, 6, _pdf_safe(fs.get("message", "")), new_x="LMARGIN", new_y="NEXT")
+        pdf.set_text_color(0, 0, 0)
+        pdf.set_font("Helvetica", "", 9.5)
+        rows_f = []
+        for lic in fs.get("licenses") or []:
+            if lic.get("found"):
+                rows_f.append((f"{lic.get('license_no', '')} (Side {lic.get('side', '-')})",
+                               f"{lic.get('facility_name', '')} - {lic.get('license_type', '')}. "
+                               f"Allergens at unit: {', '.join(lic.get('facility_allergens') or []) or 'None recorded'}. "
+                               f"Shared (not on label): {', '.join(lic.get('shared_allergens') or []) or 'None'}."))
+            else:
+                rows_f.append((f"{lic.get('license_no', '')} (Side {lic.get('side', '-')})",
+                               "License not found in facility database."))
+        if rows_f:
+            table(["FSSAI Licence No.", "Facility Lookup Result"], rows_f, (50, 140), ("LEFT", "LEFT"))
+        pdf.set_font("Helvetica", "I", 8)
+        pdf.multi_cell(0, 4, "Prototype demo registry, not official FSSAI data. Advisory only - does not affect the Rule 6 score.",
+                       new_x="LMARGIN", new_y="NEXT")
+        pdf.set_font("Helvetica", "", 9.5)
+    else:
+        pdf.multi_cell(0, 5, "FSSAI facility check was not recorded for this scan.", new_x="LMARGIN", new_y="NEXT")
+
     # ---- Statutory violation summary ------------------------------------------------------------------
     section("Statutory Violation Summary")
     violations = data.get("violations") or []
@@ -720,6 +798,7 @@ def scan_report_data(report: dict, diag: dict, role: str, ocr_mode: str, insp_co
         "violations": report.get("violations", []), "review_items": report.get("review_items", []),
         "text_height": diag["text_height"], "quality": diag["quality"],
         "pipeline": diag.get("pipeline"), "gemini": diag.get("gemini"), "manual": None,
+        "fssai": report.get("fssai"),
     }
 
 
@@ -773,6 +852,7 @@ def inspection_report_data(insp: dict) -> dict:
         "pipeline": diag.get("pipeline"), "gemini": diag.get("gemini"),
         "manual": ({"by": insp.get("manual_verified_by"), "at": insp.get("manual_verified_at"),
                     "remarks": insp.get("manual_remarks")} if saved else None),
+        "fssai": parse_inspection_fssai(insp),
     }
 
 
@@ -833,14 +913,16 @@ def render_manual_checklist(insp_code: str, key_prefix: str, officer: str):
     ticks = {}
     for idx, it in enumerate(items):
         default = it["manual"] if it["manual"] is not None else it["ocr_passed"]
-        c1, c2, c3 = st.columns([2.3, 2.6, 1.1])
+        c1, c2, c3 = st.columns([2.3, 2.2, 1.7])
         with c1:
             ticks[it["name"]] = st.checkbox(
                 f"{it['name']}  ({it['ref']})", value=bool(default), key=f"{key_prefix}_{insp_code}_{version}_t{idx}")
         with c2:
             st.markdown("OCR read: `" + str(it['ocr_value']).replace('`', "'") + "`")
         with c3:
-            md(badge("OCR detected", "good") if it["ocr_passed"] else badge("OCR missed", "bad"))
+            _ticked = bool(ticks[it["name"]])
+            _state = "passed" if _ticked else ("review" if it["ocr_passed"] else "violation")
+            md((badge("OCR detected", "good") if it["ocr_passed"] else badge("OCR missed", "bad")) + " " + ui.state_pill(_state))
 
     auto_expiry = insp.get("auto_expiry_status") or insp.get("expiry_status") or "UNKNOWN"
     current_override = insp.get("manual_expiry") or "AUTO"
@@ -860,15 +942,17 @@ def render_manual_checklist(insp_code: str, key_prefix: str, officer: str):
     n_ok = sum(1 for v in ticks.values() if v)
     projected_expiry = auto_expiry if expiry_choice == "AUTO" else expiry_choice
     projected_ok = n_ok == len(RULES) and projected_expiry != "EXPIRED"
+    flash = ui.flash_class(n_ok + (1 if projected_expiry == "EXPIRED" else 0))     # replays the flash on every change
     pcol1, pcol2 = st.columns([2, 1])
     with pcol1:
-        md(f'<div class="lm-card"><div class="lm-metric-label">Projected compliance score</div>'
+        md(f'<div class="lm-card lm-spot {flash}"><div class="lm-metric-label">Projected compliance score</div>'
            f'<div class="lm-metric-value">{round(n_ok / len(RULES) * 100, 1)}% &nbsp; ({n_ok} / {len(RULES)} verified)</div>'
            f'{progress_html(n_ok / len(RULES) * 100)}</div>')
     with pcol2:
         md(metric_card("Projected status", "COMPLIANT" if projected_ok else "NON-COMPLIANT",
                        "Expired stock can never be compliant" if projected_expiry == "EXPIRED" else
-                       f"Currently: {insp['compliance_status']}", "good" if projected_ok else "bad"))
+                       f"Currently: {insp['compliance_status']}", "good" if projected_ok else "bad"
+                       ).replace('class="lm-card', f'class="lm-card lm-spot {flash}', 1))
 
     if st.button("\U0001f4be Save Manual Verification & Update Compliance", type="primary",
                  key=f"{key_prefix}_{insp_code}_{version}_save"):
@@ -891,12 +975,17 @@ with st.sidebar:
     md('<div class="lm-card lm-tone-info" style="margin-bottom:.4rem">'
        '<div style="font-size:1.1rem;font-weight:800">\u2696\ufe0f Legal Metrology Portal</div>'
        '<div class="lm-metric-sub">Packaged Commodities Rules, 2011</div></div>')
-    with st.expander("\U0001f916 Gemini OCR model", expanded=False):
+    ui.render_dark_mode_toggle()
+    with st.expander("\U0001f916 Gemini OCR model", expanded=not gemini_status()[0]):
         st.selectbox(
             "Model order (primary \u2192 fallback)", list(MODEL_ORDERS.keys()),
             index=list(MODEL_ORDERS.keys()).index(DEFAULT_MODEL_ORDER), key="gemini_model_order",
             help="The first model reads the label; if its call fails or returns no text, the second one is used "
                  "automatically. Swap the order if your API key has no quota for the primary model (e.g. a free-tier key).")
+        st.text_input("Gemini API key (this session only)", type="password", key=SESSION_KEY_FIELD,
+                      placeholder="Paste your key here if it is not set elsewhere",
+                      help="Used only for this browser session and never written to disk. You can also set GEMINI_API_KEY "
+                           "as an environment variable, in .streamlit/secrets.toml or in a .env file.")
         _g_ok, _g_msg = gemini_status()
         if _g_ok:
             st.success(_g_msg)
@@ -936,8 +1025,8 @@ else:
         selected_page = st.sidebar.radio("Inspector Console", [
             "\U0001f4ca Inspector Dashboard",
             "\U0001f50d Field Surveillance Scanner",
-            PAGE_HISTORY,
             "\U0001f5c2\ufe0f Inspector Monitoring",
+            PAGE_HISTORY,
             "\U0001f4d8 Guidelines & Surveillance SOP",
         ])
         if st.sidebar.button("\U0001f6aa Logout"):
@@ -945,6 +1034,27 @@ else:
             st.session_state["inspector_name"] = ""
             st.rerun()
 
+_hdr_slot = st.empty()          # redrawn when a scan starts / finishes so the status pill is never stale
+
+
+def _draw_header(scanning: bool = False):
+    inspector_mode = access_mode != "\U0001f464 Consumer Access"
+    act = st.session_state.get("active_scan")
+    score = verdict = None
+    if act and ((act.get("role") == "Consumer") != inspector_mode):
+        rep_ = act.get("report") or {}
+        score = rep_.get("score")
+        verdict = rep_.get("overall_verdict") or ("COMPLIANT" if rep_.get("overall_compliant") else "NON_COMPLIANT")
+    anchors = []
+    if selected_page in ("\U0001f50d Product Scanner & Report", "\U0001f50d Field Surveillance Scanner"):
+        anchors = [("lm-step-upload", "1 \u00b7 Upload"), ("lm-step-scan", "2 \u00b7 Scan")]
+        if score is not None:
+            anchors.append(("lm-step-report", "3 \u00b7 Report"))
+    ui.render_sticky_header("inspector" if inspector_mode else "consumer", selected_page or "Officer sign-in",
+                            score, verdict, anchors, scanning=scanning, target=_hdr_slot)
+
+
+_draw_header()
 show_flash()
 
 
@@ -957,23 +1067,25 @@ def run_full_scan(sides: list, angles: list, zooms: list, ocr_mode: str, speed_m
     """OCR every side, evaluate the product as one unit, log it and return the 'active scan' record."""
     languages = languages_for_mode(ocr_mode)
     plain = plain_mode_name(ocr_mode)
-    with st.status("Reading your product\u2026", expanded=True) as status:
-        def _progress(i, n):
-            status.write(f"\U0001f50e Reading Side {i} of {n} with Gemini Vision ({plain})\u2026")
+    _draw_header(scanning=True)          # status pill -> 'Scanning...'
+    with ui.scanning_overlay():          # instant skeleton + dims the other panels while Gemini works
+        with st.status("Reading your product\u2026", expanded=True) as status:
+            def _progress(i, n):
+                status.write(f"\U0001f50e Reading Side {i} of {n} with Gemini Vision ({plain})\u2026")
 
-        scan = scan_product_sides([data for _src, data in sides], angles, zooms, languages, speed_mode,
-                                  float(label_width_mm), on_progress=_progress,
-                                  model_order=st.session_state.get("gemini_model_order", DEFAULT_MODEL_ORDER))
-        model_used = scan.get("model_used") or "Gemini"
-        ocr_label = f"{plain} | Gemini Vision: {model_used}"
-        status.write(f"\U0001f916 Read with {model_used}" + (" (fallback model)" if scan.get("fallback_used") else ""))
-        status.write("\u2696\ufe0f Checking the 7 Rule 6 declarations across all sides\u2026")
-        report = check_compliance(scan["lines"], side_lines=scan["side_lines"])
-        status.write("\U0001f9ea Scanning the ingredient list for allergens\u2026")
-        diag = scan["diagnostics"]
-        insp_code = log_inspection(role_label, report, diag, image_count=len(scan["sides"]),
-                                   preview_image=sides[0][1], ocr_mode=ocr_label)
-        status.update(label=f"Scan complete \u2014 {len(scan['sides'])} side(s) read", state="complete", expanded=False)
+            scan = scan_product_sides([data for _src, data in sides], angles, zooms, languages, speed_mode,
+                                      float(label_width_mm), on_progress=_progress,
+                                      model_order=st.session_state.get("gemini_model_order", DEFAULT_MODEL_ORDER))
+            model_used = scan.get("model_used") or "Gemini"
+            ocr_label = f"{plain} | Gemini Vision: {model_used}"
+            status.write(f"\U0001f916 Read with {model_used}" + (" (fallback model)" if scan.get("fallback_used") else ""))
+            status.write("\u2696\ufe0f Checking the 7 Rule 6 declarations across all sides\u2026")
+            report = check_compliance(scan["lines"], side_lines=scan["side_lines"])
+            status.write("\U0001f9ea Scanning the ingredient list for allergens\u2026")
+            diag = scan["diagnostics"]
+            insp_code = log_inspection(role_label, report, diag, image_count=len(scan["sides"]),
+                                       preview_image=sides[0][1], ocr_mode=ocr_label)
+            status.update(label=f"Scan complete \u2014 {len(scan['sides'])} side(s) read", state="complete", expanded=False)
 
     st.session_state["last_scan_report"] = report
     st.session_state["last_scan_image"] = sides[0][1]          # offered as evidence in Consumer Complaints
@@ -1002,8 +1114,8 @@ def render_scan_results(active: dict, is_inspector: bool):
     r1, r2 = st.columns([1, 2.6])
     ring_tone = "good" if report["score"] >= 85 else ("warn" if report["score"] >= 50 else "bad")
     with r1:
-        md(f'<div class="lm-card lm-tone-{ring_tone}" style="text-align:center">'
-           f'{score_ring(report["score"], "Compliance")}'
+        md(f'<div class="lm-card lm-spot lm-tone-{ring_tone}" style="text-align:center">'
+           f'{score_ring(report["score"], "Compliance", celebrate=(verdict == "COMPLIANT" and report["score"] >= 100))}'
            f'<div class="lm-metric-sub">{report["passed_count"]} of {report["total_count"]} declarations passed</div>'
            f'<div class="lm-metric-sub">Coverage: {coverage}% auto-decided</div></div>')
     with r2:
@@ -1023,8 +1135,8 @@ def render_scan_results(active: dict, is_inspector: bool):
         else:
             verdict_tone, verdict_txt = "warn", "\u26a0\ufe0f NEEDS REVIEW (Insufficient Evidence)"
         pill_html = "".join(f'<span class="lm-chip">{p}</span>' for p in pills)
-        md(f'<div class="lm-card lm-tone-{verdict_tone}"><div class="lm-metric-label">Overall verdict (all sides combined)</div>'
-           f'<div class="lm-metric-value" style="font-size:1.9rem">{verdict_txt}</div>'
+        md(f'<div class="lm-card lm-spot lm-tone-{verdict_tone}"><div class="lm-metric-label">Overall verdict (all sides combined)</div>'
+           f'<div class="lm-metric-value lm-verdict lm-verdict-{verdict_tone}" style="font-size:1.9rem">{verdict_txt}</div>'
            f'<div class="lm-metric-sub">{len(report.get("violations", []))} violation(s) • {insufficient} insufficient-evidence item(s) • coverage {coverage}%</div>'
            f'<div style="margin-top:.5rem">{pill_html}</div></div>')
 
@@ -1057,6 +1169,7 @@ def render_scan_results(active: dict, is_inspector: bool):
             if safety.get("chosen_date"):
                 st.caption("Chosen expiry: " + str(safety["chosen_date"]))
     allergen_summary_card(ing)
+    fssai_facility_card(report.get("fssai"))
     pdf_download_button(scan_report_data(report, diag, active["role"], active.get("ocr_label") or active["ocr_plain"], insp_code),
                         f"compliance_audit_report_{insp_code or 'scan'}", key="scan_pdf")
 
@@ -1071,9 +1184,12 @@ def render_scan_results(active: dict, is_inspector: bool):
         left, right = st.columns([1.6, 1])
         with left:
             st.markdown("##### 7 Mandatory Declarations \u2014 and the side each was found on")
-            for name, info in report["checks"].items():
+            for idx, (name, info) in enumerate(report["checks"].items()):
+                head = ui.cluster_heading(idx)
+                if head:
+                    md(head)
                 md(rule_card_html(name, info["rule_ref"], info["passed"], info["extracted_value"], info.get("found_label", ""),
-                                  status=info.get("status",""), confidence=info.get("confidence"), reason=info.get("reason","")))
+                                  status=info.get("status",""), confidence=info.get("confidence"), reason=info.get("reason",""), i=idx))
         with right:
             st.markdown("##### Package Summary")
             checks = report["checks"]
@@ -1206,31 +1322,32 @@ def render_scanner_module(role_label: str, is_inspector: bool):
          "flags allergens and checks expiry safety.")
     steps_slot = st.empty()
 
-    c1, c2, c3, c4 = st.columns([1.5, 1, 1, 1])
-    with c1:
-        ocr_mode = st.selectbox("OCR Language Mode", list(LANG_MODES.keys()),
-                                index=list(LANG_MODES.keys()).index(DEFAULT_LANG_MODE),
-                                help="Tells Gemini which scripts to expect. Gemini reads every script it sees (English, Hindi, "
-                                     "Kannada ...) verbatim, so no language packs are downloaded.")
-    with c2:
-        speed_mode = st.selectbox("Scan Detail", list(SPEED_PRESETS.keys()),
-                                  index=list(SPEED_PRESETS.keys()).index(DEFAULT_SPEED),
-                                  help="Sets the image resolution sent to Gemini and how hard it hunts for faint dates. "
-                                       "Fast = quickest / cheapest. Detailed = best for tiny print on curved tubs.")
-    with c3:
-        zoom_percent = st.slider("Crop Background (%)", 0, 40, 0, step=5,
-                                 help="Trims the photo edges. Keep at 0 unless background clutter confuses the scan: "
-                                      "anything printed near an edge (MRP, product name) is cut off when you crop.")
-    with c4:
-        manual_angle = st.slider("Rotation (\u00b0)", -90, 90, 0, step=5)
+    with st.expander("\u2699\ufe0f Scan settings: language, detail, crop & rotation", expanded=False):
+        c1, c2, c3, c4 = st.columns([1.5, 1, 1, 1])
+        with c1:
+            ocr_mode = st.selectbox("OCR Language Mode", list(LANG_MODES.keys()),
+                                    index=list(LANG_MODES.keys()).index(DEFAULT_LANG_MODE),
+                                    help="Tells Gemini which scripts to expect. Gemini reads every script it sees (English, Hindi, "
+                                         "Kannada ...) verbatim, so no language packs are downloaded.")
+        with c2:
+            speed_mode = st.selectbox("Scan Detail", list(SPEED_PRESETS.keys()),
+                                      index=list(SPEED_PRESETS.keys()).index(DEFAULT_SPEED),
+                                      help="Sets the image resolution sent to Gemini and how hard it hunts for faint dates. "
+                                           "Fast = quickest / cheapest. Detailed = best for tiny print on curved tubs.")
+        with c3:
+            zoom_percent = st.slider("Crop Background (%)", 0, 40, 0, step=5,
+                                     help="Trims the photo edges. Keep at 0 unless background clutter confuses the scan: "
+                                          "anything printed near an edge (MRP, product name) is cut off when you crop.")
+        with c4:
+            manual_angle = st.slider("Rotation (\u00b0)", -90, 90, 0, step=5)
 
     # ------------------------- Step 1: add every side ---------------------------------------------------------
-    md('<div class="lm-sec"><span class="n">1</span>Add every side of the product</div>')
+    md('<div class="lm-sec" id="lm-step-upload"><span class="n">1</span>Add every side of the product</div>')
     tab_upload, tab_camera = st.tabs(["\U0001f4c1 Upload Photos", "\U0001f4f7 Scan with Camera"])
     with tab_upload:
         uploads = st.file_uploader(
             "Upload one or more photos of the SAME product (Front label, Back label, Side panel / Lid)",
-            type=["jpg", "jpeg", "png"], accept_multiple_files=True, key="side_uploader",
+            type=["jpg", "jpeg", "png", "webp"], accept_multiple_files=True, key="side_uploader",
             help="MRP and expiry are often on the front or lid; ingredients, manufacturer and customer care on the back.")
     with tab_camera:
         st.caption("Use your laptop webcam or phone camera (the browser asks for permission). Capture a side, add it, "
@@ -1289,7 +1406,7 @@ def render_scanner_module(role_label: str, is_inspector: bool):
     fresh = bool(active) and active["sig"] == sig and active["role"] == role_label
 
     # ------------------------- Step 2: run ---------------------------------------------------------------------
-    md('<div class="lm-sec"><span class="n">2</span>Run the AI scan</div>')
+    md('<div class="lm-sec" id="lm-step-scan"><span class="n">2</span>Run the AI scan</div>')
     b1, b2 = st.columns([1.4, 2.6])
     gemini_ready, gemini_msg = gemini_status()
     if not gemini_ready:
@@ -1304,6 +1421,7 @@ def render_scanner_module(role_label: str, is_inspector: bool):
         b2.caption(f"Ready: {n} side(s) \u00b7 {plain_mode_name(ocr_mode)} \u00b7 {speed_mode} \u00b7 Gemini Vision")
 
     if run_clicked and n and not fresh:
+        steps_slot.markdown(_h(stepper(2)), unsafe_allow_html=True)       # step 2 is visibly 'active' while scanning
         try:
             active = run_full_scan(sides, angles, zooms, ocr_mode, speed_mode, label_width_mm, role_label, sig)
         except GeminiOCRError as exc:
@@ -1313,6 +1431,8 @@ def render_scanner_module(role_label: str, is_inspector: bool):
         else:
             st.session_state["active_scan"] = active
             fresh = True
+        finally:
+            _draw_header()                                                # status pill reflects the new scan (or the failure)
 
     # ------------------------- Step 3: results -----------------------------------------------------------------
     if active is None:
@@ -1324,7 +1444,7 @@ def render_scanner_module(role_label: str, is_inspector: bool):
         return
 
     steps_slot.markdown(_h(stepper(3 if fresh else 2)), unsafe_allow_html=True)
-    md('<div class="lm-sec"><span class="n">3</span>Report, allergens &amp; PDF</div>')
+    md('<div class="lm-sec" id="lm-step-report"><span class="n">3</span>Report, allergens &amp; PDF</div>')
     if n and not fresh:
         st.info("Photos or settings changed since this report. Press **Run AI Scan** to refresh it.")
     elif n == 0:
@@ -1340,7 +1460,7 @@ def render_scanner_module(role_label: str, is_inspector: bool):
 # SCAN HISTORY VAULT
 # ==============================================================================
 
-def _history_card(insp: dict) -> str:
+def _history_card(insp: dict, i: int = 0) -> str:
     import os
     path = insp.get("preview_image_path") or ""
     uri = ""
@@ -1356,7 +1476,7 @@ def _history_card(insp: dict) -> str:
         chips += f'<span class="lm-allergen none" style="font-size:.72rem;padding:.12rem .5rem">+{len(allergens) - 4}</span>'
     status = insp.get("compliance_status") or "-"
     sides = int(insp.get("image_count") or 1)
-    return (f'<div class="lm-hcard">{img}<div class="body"><div class="ttl">{esc(insp.get("product_name") or "Unidentified product")}</div>'
+    return (f'<div class="lm-hcard" {ui.stagger_style(i)}>{img}<div class="body"><div class="ttl">{esc(insp.get("product_name") or "Unidentified product")}</div>'
             f'<div class="meta">{esc(insp.get("inspection_code"))} \u00b7 {esc(insp.get("timestamp"))} \u00b7 {sides} side{"s" if sides != 1 else ""}</div>'
             f'<div>{badge(status, status_tone(status))} {badge(str(insp.get("score") or 0) + "%", "info")} {exp_badge}</div>'
             f'<div style="margin-top:.4rem">{chips}</div></div></div>')
@@ -1419,15 +1539,19 @@ def render_history_detail(code: str, is_inspector: bool):
 
     t1, t2, t3 = st.tabs(["\U0001f4dc 7-Rule Breakdown", "\U0001f9ea Ingredients & Allergens", "\U0001f6a8 Violations & Review"])
     with t1:
-        for it in items:
+        for idx, it in enumerate(items):
             passed, value = it["ocr_passed"], it["ocr_value"]
             if insp.get("manual_verified") and it["manual"] is not None:
                 passed = bool(it["manual"])
-            md(rule_card_html(it["name"], it["ref"], passed, value, it.get("found_label", "")))
+            head = ui.cluster_heading(idx)
+            if head:
+                md(head)
+            md(rule_card_html(it["name"], it["ref"], passed, value, it.get("found_label", ""), i=idx))
         if insp.get("manual_verified"):
             st.caption(f"Manually verified by {insp.get('manual_verified_by')} on {insp.get('manual_verified_at')}.")
     with t2:
         ingredients_detail(ing)
+        fssai_facility_card(parse_inspection_fssai(insp))
     with t3:
         summary = insp.get("violations_summary") or "None"
         if summary != "None":
@@ -1450,7 +1574,7 @@ def render_history_page(is_inspector: bool):
         return
 
     f1, f2, f3, f4 = st.columns([2, 1.1, 1.1, 1.3])
-    query = f1.text_input("Search", placeholder="Product, ID, ingredient, allergen\u2026", key="hist_q")
+    query = f1.text_input("Search", placeholder="Product, ID, price, date, ingredient, allergen\u2026", key="hist_q")
     compliance = f2.selectbox("Compliance", ["All", "Compliant", "Non-Compliant"], key="hist_c")
     expiry = f3.selectbox("Expiry", ["All", "SAFE", "EXPIRED", "UNKNOWN"], key="hist_e",
                           format_func=lambda v: {"SAFE": "Not expired", "EXPIRED": "Expired", "UNKNOWN": "Unknown"}.get(v, v))
@@ -1468,9 +1592,20 @@ def render_history_page(is_inspector: bool):
             date_from, date_to = picked[0].isoformat(), picked[1].isoformat()
 
     everything = search_scan_history(include_inspector=is_inspector)
-    rows = search_scan_history(query, compliance, expiry, allergen, include_inspector=is_inspector,
-                               only_codes=st.session_state["session_scan_codes"] if only_session else None,
-                               sort=sort, date_from=date_from, date_to=date_to)
+    _hist_kw = dict(include_inspector=is_inspector,
+                    only_codes=st.session_state["session_scan_codes"] if only_session else None, sort=sort)
+    rows = search_scan_history(query, compliance, expiry, allergen, date_from=date_from, date_to=date_to, **_hist_kw)
+    if not rows and (query or "").strip():
+        # Postel's law: if the typed text finds nothing, try the usual alternative spellings of an ID, date or price
+        for alt in ui.history_query_fallbacks(query):
+            if "date_from" in alt and (date_from or date_to):
+                continue                                    # an explicit date filter always wins
+            rows = search_scan_history(alt["query"], compliance, expiry, allergen,
+                                       date_from=alt.get("date_from", date_from), date_to=alt.get("date_to", date_to),
+                                       **_hist_kw)
+            if rows:
+                st.caption(f"\U0001f50e No exact match for \u201c{query}\u201d, so the closest interpretation is shown.")
+                break
 
     total = len(everything)
     k1, k2, k3, k4 = st.columns(4)
@@ -1496,9 +1631,9 @@ def render_history_page(is_inspector: bool):
     for start in range(0, min(len(rows), limit), 3):
         chunk = rows[start:min(start + 3, limit)]
         cols = st.columns(3)
-        for col, insp in zip(cols, chunk):
+        for j, (col, insp) in enumerate(zip(cols, chunk)):
             with col:
-                md(_history_card(insp))
+                md(_history_card(insp, start + j))
                 b1, b2 = st.columns([2, 1])
                 with b1:
                     if st.button("📄 Open report & PDF", key=f"hist_open_{insp['inspection_code']}", use_container_width=True):
@@ -1586,8 +1721,8 @@ elif selected_page == "\U0001f4e2 Consumer Complaints & Feedback":
                     st.image(scan_img, caption="Label you just scanned", width=200)
                 with ev_b:
                     use_scan = st.checkbox("Attach the label image I just scanned as evidence", value=True)
-            evidence_file = st.file_uploader("Or upload a photo of the non-compliant label (JPG / PNG)",
-                                             type=["jpg", "jpeg", "png"], key="complaint_evidence_upload")
+            evidence_file = st.file_uploader("Or upload a photo of the non-compliant label (JPG / PNG / WEBP)",
+                                             type=["jpg", "jpeg", "png", "webp"], key="complaint_evidence_upload")
 
             if st.form_submit_button("Submit Official Complaint", type="primary"):
                 if c_name and c_contact and prod_name and seller_brand and desc:
@@ -1605,10 +1740,12 @@ elif selected_page == "\U0001f4e2 Consumer Complaints & Feedback":
                     st.error("Please fill in all required fields marked with *.")
 
     with t_track:
-        search_id = st.text_input("Enter Complaint Tracking ID (e.g., CMP-1001)")
+        search_id = st.text_input("Enter Complaint Tracking ID (e.g., CMP-1001)",
+                                  placeholder="CMP-1001, cmp 1001 or just 1001 (your phone / e-mail also works)")
         if search_id:
-            record = get_complaint_by_id(search_id)
-            if record:
+            record = get_complaint_by_id(ui.normalize_complaint_id(search_id)) or get_complaint_by_id(search_id)
+            matches = [record] if record else ui.find_complaints_by_contact(search_id, get_all_complaints())[:3]
+            for record in matches:
                 md(f'<div class="lm-card lm-tone-{status_tone(record["status"])}">'
                    f'<div class="lm-metric-label">Complaint {esc(record["complaint_id"])}</div>'
                    f'<div class="lm-metric-value">{badge(record["status"], status_tone(record["status"]))}</div>'
@@ -1621,7 +1758,7 @@ elif selected_page == "\U0001f4e2 Consumer Complaints & Feedback":
                 own_evidence = get_evidence_bytes(record.get("evidence_path"))
                 if own_evidence:
                     st.image(own_evidence, caption="Photo evidence submitted with this complaint", width=320)
-            else:
+            if not matches:
                 st.warning("No complaint found with that ID. Please check and try again.")
         st.markdown("##### Recent Public Complaint Registry")
         all_c = get_all_complaints()
@@ -1875,7 +2012,7 @@ elif selected_page in ("\U0001f4d8 Legal Metrology Guidelines", "\U0001f4d8 Guid
         st.markdown("""
 - **Permitted Languages (Rule 9):** All mandatory declarations must be printed in **English** or **Hindi (Devanagari script)**. The scanner can also read Kannada text printed alongside and uses it as supporting evidence.
 - **Multi-Side Packs:** Declarations may be split across the front, back and lid. The Product Scanner reads every side you add and judges the pack on the combined text.
-- **Allergen Labelling (FSSAI):** The scanner highlights major food allergens (peanuts, tree nuts, milk, soy, wheat / gluten, eggs, fish, shellfish, sesame, mustard, sulphites) found in the ingredient list as a screening aid, not a substitute for reading the pack.
+- **Allergen Labelling (FSSAI):** The scanner highlights 14 major food allergens (peanuts, tree nuts, milk, soy, wheat / gluten, eggs, fish, crustacean shellfish, sesame, mustard, celery, lupin, molluscs, sulphites) found in the ingredient list as a screening aid, not a substitute for reading the pack.
 - **Principal Display Panel (Rule 7):** Declarations must be prominent, legible, and contrast clearly against the packaging background.
 - **Legibility / Minimum Size (Rule 8):** Characters must meet the prescribed minimum height; the scanner estimates measured text height as a screening aid.
 - **No Over-Stickering of MRP (Rule 18):** No retail dealer or manufacturer may alter, smudge, or paste a higher MRP sticker over the original printed price.
