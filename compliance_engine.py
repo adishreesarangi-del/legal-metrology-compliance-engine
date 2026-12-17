@@ -29,6 +29,12 @@ try:                                   # optional: much faster fuzzy matching (p
 except Exception:
     _rf_fuzz = None
 
+try:                                   # FSSAI facility lookup (demo registry in fssai_registry.py)
+    from fssai_registry import evaluate_fssai
+except Exception as _fssai_exc:        # missing file must never break scanning
+    def evaluate_fssai(sides, product_allergens=None, _err=str(_fssai_exc)):
+        return {"status": "ERROR", "licenses": [], "message": f"FSSAI facility registry unavailable ({_err})."}
+
 DB_PATH = "metrology_system.db"
 EVIDENCE_DIR = "evidence_uploads"
 MAX_EVIDENCE_BYTES = 15 * 1024 * 1024
@@ -1099,9 +1105,8 @@ ALLERGEN_DB = [
      "terms": ["fish", "anchovy", "anchovies", "tuna", "salmon", "cod", "sardine", "mackerel", "surimi",
                "fish oil", "fish gelatin"],
      "native": ["मछली", "ಮೀನು"]},
-    {"id": "shellfish", "name": "Shellfish", "group": "Food", "icon": "\U0001f990",
-     "terms": ["shrimp", "prawn", "crab", "lobster", "crayfish", "crawfish", "krill", "crustacean", "shellfish",
-               "mollusc", "mollusk", "oyster", "clam", "mussel", "scallop", "squid", "calamari"],
+    {"id": "crustacean", "name": "Crustacean Shellfish", "group": "Food", "icon": "\U0001f990",
+     "terms": ["shrimp", "prawn", "crab", "lobster", "crayfish", "crawfish", "krill", "crustacean", "shellfish"],
      "native": ["झींगा", "केकड़ा", "ಸೀಗಡಿ", "ಏಡಿ"]},
     {"id": "sesame", "name": "Sesame", "group": "Food", "icon": "\U0001f33f",
      "terms": ["sesame", "til", "gingelly", "tahini", "benne", "sesamum"],
@@ -1109,6 +1114,16 @@ ALLERGEN_DB = [
     {"id": "mustard", "name": "Mustard", "group": "Food", "icon": "\U0001f7e1",
      "terms": ["mustard", "sarson", "rai"],
      "native": ["सरसों", "राई", "ಸಾಸಿವೆ"]},
+    {"id": "celery", "name": "Celery", "group": "Food", "icon": "\U0001f96c",
+     "terms": ["celery", "celeriac", "celery seed", "celery salt"],
+     "native": []},
+    {"id": "lupin", "name": "Lupin", "group": "Food", "icon": "\U0001f33c",
+     "terms": ["lupin", "lupine", "lupini", "lupin flour"],
+     "native": []},
+    {"id": "mollusc", "name": "Molluscs", "group": "Food", "icon": "\U0001f9aa",
+     "terms": ["mollusc", "mollusk", "oyster", "clam", "mussel", "scallop", "squid", "calamari", "octopus",
+               "cuttlefish", "abalone", "whelk", "snail", "escargot"],
+     "native": []},
     {"id": "sulphite", "name": "Sulphites", "group": "Food", "icon": "\U0001f9ea", "substring": True,
      "terms": ["sulphite", "sulfite", "sulphur dioxide", "sulfur dioxide", "metabisulphite", "metabisulfite",
                "bisulphite", "bisulfite"],
@@ -1122,6 +1137,11 @@ ALLERGEN_DB = [
      "terms": ["lanolin", "wool wax", "wool alcohol"], "native": ["लैनोलिन", "ಲ್ಯಾನೋಲಿನ್"]},
 ]
 ALLERGEN_NAMES = [a["name"] for a in ALLERGEN_DB]
+FOOD_ALLERGEN_COUNT = sum(1 for a in ALLERGEN_DB if a["group"] == "Food")      # 14 major food allergens
+
+# Names stored by older scans (before Shellfish was split into Crustacean Shellfish + Molluscs)
+_LEGACY_ALLERGEN_IDS = {"Shellfish": "crustacean"}
+_LEGACY_FILTER_NAMES = {"Crustacean Shellfish": ["Shellfish"], "Molluscs": ["Shellfish"]}
 
 # Phrases that LOOK like an allergen but are not (or point to a different one) are rewritten before matching.
 _ALLERGEN_REWRITES = [
@@ -1597,6 +1617,10 @@ def check_compliance(extracted_lines, side_lines: list = None) -> dict:
         n_ins = sum(1 for r in res.values() if r.get("status") == VERDICT_INSUFFICIENT)
         side_scores.append({"side": i + 1, "passed_count": n_ok, "insufficient_count": n_ins, "total_count": total, "lines": len(sides[i])})
 
+    ingredients = analyze_ingredients_and_allergens(sides)
+    # Advisory only: the FSSAI facility check never changes the Rule 6 score or verdict
+    fssai = evaluate_fssai(sides, ingredients.get("food_names") or [])
+
     return {
         "overall_compliant": overall_verdict == "COMPLIANT",
         "overall_verdict": overall_verdict,
@@ -1617,7 +1641,8 @@ def check_compliance(extracted_lines, side_lines: list = None) -> dict:
         "side_count": len(sides),
         "side_scores": side_scores,
         "raw_text": full_text,
-        "ingredients": analyze_ingredients_and_allergens(sides),
+        "ingredients": ingredients,
+        "fssai": fssai,
         "ruleset": {"name": "Legal Metrology (Packaged Commodities) Rules, 2011", "version": "v2-evidence-aware", "reviewed_on": "2026-12-08"},
     }
 
@@ -1783,6 +1808,7 @@ def log_inspection(scanned_by: str, report: dict, diagnostics: dict = None, imag
 
     diag_store = dict(diagnostics)
     diag_store["ingredients"] = ing
+    diag_store["fssai"] = report.get("fssai")
     diag_store["safety"] = {k: report["safety"].get(k) for k in ("status", "is_safe", "expiry_str", "message", "found_on", "date_evidence", "chosen_date")}
     diag_store["ocr_mode"] = ocr_mode
     diag_store["image_count"] = int(image_count)
@@ -2142,6 +2168,9 @@ def parse_inspection_ingredients(insp: dict) -> dict:
     names = [n.strip() for n in (insp.get("allergens_text") or "").split(",") if n.strip()]
     if text or names:
         cats = {c["name"]: c for c in ALLERGEN_DB}
+        by_id = {c["id"]: c for c in ALLERGEN_DB}
+        for old, cid in _LEGACY_ALLERGEN_IDS.items():
+            cats.setdefault(old, by_id[cid])
         allergens = [{"id": cats[n]["id"], "name": n, "group": cats[n]["group"], "icon": cats[n]["icon"],
                       "terms": [], "source": "stored"} for n in names if n in cats]
         food = [a["name"] for a in allergens if a["group"] == "Food"]
@@ -2171,6 +2200,12 @@ def parse_inspection_safety(insp: dict) -> dict:
     return {"status": status, "is_safe": {"SAFE": True, "EXPIRED": False}.get(status), "message": msg}
 
 
+def parse_inspection_fssai(insp: dict):
+    """FSSAI facility-check result stored with an inspection, or None for scans made before this feature."""
+    fs = _safe_json(insp.get("diagnostics_json"), {}).get("fssai")
+    return fs if isinstance(fs, dict) and fs.get("status") else None
+
+
 HISTORY_SORTS = ["Newest first", "Oldest first", "Highest score", "Lowest score", "Product A\u2013Z"]
 
 
@@ -2193,7 +2228,8 @@ def search_scan_history(query: str = "", compliance: str = "All", expiry: str = 
     elif allergen == "No allergens detected":
         rows = [r for r in rows if not (r.get("allergens_text") or "").strip()]
     elif allergen and allergen != "All":
-        rows = [r for r in rows if allergen.lower() in (r.get("allergens_text") or "").lower()]
+        wanted_names = {allergen.lower()} | {n.lower() for n in _LEGACY_FILTER_NAMES.get(allergen, [])}
+        rows = [r for r in rows if wanted_names & {a.strip().lower() for a in (r.get("allergens_text") or "").split(",")}]
     if date_from:
         rows = [r for r in rows if (r.get("timestamp") or "")[:10] >= str(date_from)]
     if date_to:
