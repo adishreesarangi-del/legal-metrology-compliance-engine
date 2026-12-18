@@ -29,6 +29,12 @@ try:                                   # optional: much faster fuzzy matching (p
 except Exception:
     _rf_fuzz = None
 
+try:                                   # FSSAI facility lookup (demo registry in fssai_registry.py)
+    from fssai_registry import evaluate_fssai
+except Exception as _fssai_exc:        # missing file must never break scanning
+    def evaluate_fssai(sides, product_allergens=None, _err=str(_fssai_exc)):
+        return {"status": "ERROR", "licenses": [], "message": f"FSSAI facility registry unavailable ({_err})."}
+
 DB_PATH = "metrology_system.db"
 EVIDENCE_DIR = "evidence_uploads"
 MAX_EVIDENCE_BYTES = 15 * 1024 * 1024
@@ -1073,55 +1079,69 @@ def _describe_dates(full_text: str) -> str:
 # Each category: terms = English words (word-boundary matched, plural tolerant),
 # native = Hindi / Kannada words (substring matched), substring = match inside longer words too.
 ALLERGEN_DB = [
-    {"id": "peanut", "name": "Peanuts", "group": "Food", "icon": "\U0001f95c",
+    {"id": "peanut", "name": "Peanuts", "group": "Food", "icon": "",
      "terms": ["peanut", "groundnut", "arachis", "monkey nut"],
      "native": ["मूंगफली", "ಕಡಲೆಕಾಯಿ", "ನೆಲಗಡಲೆ"]},
-    {"id": "treenut", "name": "Tree Nuts", "group": "Food", "icon": "\U0001f330",
+    {"id": "treenut", "name": "Tree Nuts", "group": "Food", "icon": "",
      "terms": ["almond", "cashew", "walnut", "hazelnut", "pistachio", "pecan", "macadamia", "brazil nut",
                "pine nut", "tree nut", "mixed nut", "nuts"],
      "native": ["बादाम", "काजू", "अखरोट", "पिस्ता", "ಬಾದಾಮಿ", "ಗೋಡಂಬಿ", "ಪಿಸ್ತಾ", "ಅಕ್ರೋಟ್", "ಅಕ್ರೋಡ್"]},
-    {"id": "milk", "name": "Milk", "group": "Food", "icon": "\U0001f95b",
+    {"id": "milk", "name": "Milk", "group": "Food", "icon": "",
      "terms": ["milk", "dairy", "lactose", "whey", "casein", "caseinate", "butter", "ghee", "cream", "cheese",
                "curd", "yogurt", "yoghurt", "paneer", "buttermilk", "milk solids", "milk powder", "skim milk",
                "lactalbumin", "lactoglobulin", "khoya", "khoa", "mawa", "malai", "milkfat", "milk fat"],
      "native": ["दूध", "घी", "मक्खन", "दही", "पनीर", "ಹಾಲು", "ತುಪ್ಪ", "ಬೆಣ್ಣೆ", "ಮೊಸರು", "ಪನೀರ್", "ಚೀಸ್"]},
-    {"id": "soy", "name": "Soy", "group": "Food", "icon": "\U0001fad8",
+    {"id": "soy", "name": "Soy", "group": "Food", "icon": "",
      "terms": ["soy", "soya", "soybean", "soya bean", "soy bean", "lecithin", "tofu", "edamame", "miso", "tempeh"],
      "native": ["सोया", "ಸೋಯಾ"]},
-    {"id": "wheat", "name": "Wheat", "group": "Food", "icon": "\U0001f33e",
+    {"id": "wheat", "name": "Wheat", "group": "Food", "icon": "",
      "terms": ["wheat", "gluten", "maida", "atta", "semolina", "suji", "sooji", "rava", "durum", "barley", "rye",
                "oat", "oatmeal", "spelt", "malt", "refined flour"],
      "native": ["गेहूं", "गेहूँ", "मैदा", "आटा", "ग्लूटेन", "ಗೋಧಿ", "ಮೈದಾ", "ಗ್ಲುಟನ್", "ಗೋಧಿ ಹಿಟ್ಟು"]},
-    {"id": "egg", "name": "Eggs", "group": "Food", "icon": "\U0001f95a",
+    {"id": "egg", "name": "Eggs", "group": "Food", "icon": "",
      "terms": ["egg", "albumen", "ovalbumin", "egg white", "egg yolk", "egg powder"],
      "native": ["अंडा", "अंडे", "ಮೊಟ್ಟೆ"]},
-    {"id": "fish", "name": "Fish", "group": "Food", "icon": "\U0001f41f",
+    {"id": "fish", "name": "Fish", "group": "Food", "icon": "",
      "terms": ["fish", "anchovy", "anchovies", "tuna", "salmon", "cod", "sardine", "mackerel", "surimi",
                "fish oil", "fish gelatin"],
      "native": ["मछली", "ಮೀನು"]},
-    {"id": "shellfish", "name": "Shellfish", "group": "Food", "icon": "\U0001f990",
-     "terms": ["shrimp", "prawn", "crab", "lobster", "crayfish", "crawfish", "krill", "crustacean", "shellfish",
-               "mollusc", "mollusk", "oyster", "clam", "mussel", "scallop", "squid", "calamari"],
+    {"id": "crustacean", "name": "Crustacean Shellfish", "group": "Food", "icon": "",
+     "terms": ["shrimp", "prawn", "crab", "lobster", "crayfish", "crawfish", "krill", "crustacean", "shellfish"],
      "native": ["झींगा", "केकड़ा", "ಸೀಗಡಿ", "ಏಡಿ"]},
-    {"id": "sesame", "name": "Sesame", "group": "Food", "icon": "\U0001f33f",
+    {"id": "sesame", "name": "Sesame", "group": "Food", "icon": "",
      "terms": ["sesame", "til", "gingelly", "tahini", "benne", "sesamum"],
      "native": ["तिल", "ಎಳ್ಳು"]},
-    {"id": "mustard", "name": "Mustard", "group": "Food", "icon": "\U0001f7e1",
+    {"id": "mustard", "name": "Mustard", "group": "Food", "icon": "",
      "terms": ["mustard", "sarson", "rai"],
      "native": ["सरसों", "राई", "ಸಾಸಿವೆ"]},
-    {"id": "sulphite", "name": "Sulphites", "group": "Food", "icon": "\U0001f9ea", "substring": True,
+    {"id": "celery", "name": "Celery", "group": "Food", "icon": "",
+     "terms": ["celery", "celeriac", "celery seed", "celery salt"],
+     "native": []},
+    {"id": "lupin", "name": "Lupin", "group": "Food", "icon": "",
+     "terms": ["lupin", "lupine", "lupini", "lupin flour"],
+     "native": []},
+    {"id": "mollusc", "name": "Molluscs", "group": "Food", "icon": "",
+     "terms": ["mollusc", "mollusk", "oyster", "clam", "mussel", "scallop", "squid", "calamari", "octopus",
+               "cuttlefish", "abalone", "whelk", "snail", "escargot"],
+     "native": []},
+    {"id": "sulphite", "name": "Sulphites", "group": "Food", "icon": "", "substring": True,
      "terms": ["sulphite", "sulfite", "sulphur dioxide", "sulfur dioxide", "metabisulphite", "metabisulfite",
                "bisulphite", "bisulfite"],
      "regex": r"(?<![a-z0-9])(?:e|ins)\s*-?\s*22[0-8](?!\d)",
      "native": ["सल्फाइट", "ಸಲ್ಫೈಟ್"]},
-    {"id": "paraben", "name": "Parabens", "group": "Cosmetic", "icon": "\U0001f9f4", "substring": True,
+    {"id": "paraben", "name": "Parabens", "group": "Cosmetic", "icon": "", "substring": True,
      "terms": ["paraben"], "native": ["पैराबेन", "ಪ್ಯಾರಬೆನ್"]},
-    {"id": "fragrance", "name": "Fragrance", "group": "Cosmetic", "icon": "\U0001f338", "substring": True,
+    {"id": "fragrance", "name": "Fragrance", "group": "Cosmetic", "icon": "", "substring": True,
      "terms": ["fragrance", "parfum", "perfume", "aroma"], "native": ["सुगंध", "ಸುಗಂಧ"]},
-    {"id": "lanolin", "name": "Lanolin", "group": "Cosmetic", "icon": "\U0001f411", "substring": True,
+    {"id": "lanolin", "name": "Lanolin", "group": "Cosmetic", "icon": "", "substring": True,
      "terms": ["lanolin", "wool wax", "wool alcohol"], "native": ["लैनोलिन", "ಲ್ಯಾನೋಲಿನ್"]},
 ]
 ALLERGEN_NAMES = [a["name"] for a in ALLERGEN_DB]
+FOOD_ALLERGEN_COUNT = sum(1 for a in ALLERGEN_DB if a["group"] == "Food")      # 14 major food allergens
+
+# Names stored by older scans (before Shellfish was split into Crustacean Shellfish + Molluscs)
+_LEGACY_ALLERGEN_IDS = {"Shellfish": "crustacean"}
+_LEGACY_FILTER_NAMES = {"Crustacean Shellfish": ["Shellfish"], "Molluscs": ["Shellfish"]}
 
 # Phrases that LOOK like an allergen but are not (or point to a different one) are rewritten before matching.
 _ALLERGEN_REWRITES = [
@@ -1300,21 +1320,21 @@ def analyze_ingredients_and_allergens(side_lines: list) -> dict:
 
     parts = []
     if food:
-        parts.append("\u26a0\ufe0f Contains: " + ", ".join(food))
+        parts.append("Contains: " + ", ".join(food))
     if cosmetic:
-        parts.append("\u26a0\ufe0f Sensitivity ingredients: " + ", ".join(cosmetic))
+        parts.append("Sensitivity ingredients: " + ", ".join(cosmetic))
     note = ""
     if parts:
         summary, level = "  |  ".join(parts), "warn"
         if scope == "full_text":
             note = "No ingredient list was detected, so these matches come from other label text. Verify on the pack."
     elif scope in ("ingredients", "declared"):
-        summary, level = "\u2705 No Major Common Allergens Detected", "good"
+        summary, level = "No Major Common Allergens Detected", "good"
     elif scope == "full_text":
-        summary, level = "\u2139\ufe0f No ingredient list detected \u2014 no major allergen words found in the label text", "neutral"
+        summary, level = "No ingredient list detected \u2014 no major allergen words found in the label text", "neutral"
         note = "Scan the back panel that carries the Ingredients list for a complete allergen check."
     else:
-        summary, level = "\u2139\ufe0f No label text available for an allergen check", "neutral"
+        summary, level = "No label text available for an allergen check", "neutral"
 
     return {
         "found": block["found"], "header": block["header"], "side": block["side"], "text": block["text"],
@@ -1597,6 +1617,10 @@ def check_compliance(extracted_lines, side_lines: list = None) -> dict:
         n_ins = sum(1 for r in res.values() if r.get("status") == VERDICT_INSUFFICIENT)
         side_scores.append({"side": i + 1, "passed_count": n_ok, "insufficient_count": n_ins, "total_count": total, "lines": len(sides[i])})
 
+    ingredients = analyze_ingredients_and_allergens(sides)
+    # Advisory only: the FSSAI facility check never changes the Rule 6 score or verdict
+    fssai = evaluate_fssai(sides, ingredients.get("food_names") or [])
+
     return {
         "overall_compliant": overall_verdict == "COMPLIANT",
         "overall_verdict": overall_verdict,
@@ -1617,7 +1641,8 @@ def check_compliance(extracted_lines, side_lines: list = None) -> dict:
         "side_count": len(sides),
         "side_scores": side_scores,
         "raw_text": full_text,
-        "ingredients": analyze_ingredients_and_allergens(sides),
+        "ingredients": ingredients,
+        "fssai": fssai,
         "ruleset": {"name": "Legal Metrology (Packaged Commodities) Rules, 2011", "version": "v2-evidence-aware", "reviewed_on": "2026-12-08"},
     }
 
@@ -1783,6 +1808,7 @@ def log_inspection(scanned_by: str, report: dict, diagnostics: dict = None, imag
 
     diag_store = dict(diagnostics)
     diag_store["ingredients"] = ing
+    diag_store["fssai"] = report.get("fssai")
     diag_store["safety"] = {k: report["safety"].get(k) for k in ("status", "is_safe", "expiry_str", "message", "found_on", "date_evidence", "chosen_date")}
     diag_store["ocr_mode"] = ocr_mode
     diag_store["image_count"] = int(image_count)
@@ -2142,21 +2168,24 @@ def parse_inspection_ingredients(insp: dict) -> dict:
     names = [n.strip() for n in (insp.get("allergens_text") or "").split(",") if n.strip()]
     if text or names:
         cats = {c["name"]: c for c in ALLERGEN_DB}
+        by_id = {c["id"]: c for c in ALLERGEN_DB}
+        for old, cid in _LEGACY_ALLERGEN_IDS.items():
+            cats.setdefault(old, by_id[cid])
         allergens = [{"id": cats[n]["id"], "name": n, "group": cats[n]["group"], "icon": cats[n]["icon"],
                       "terms": [], "source": "stored"} for n in names if n in cats]
         food = [a["name"] for a in allergens if a["group"] == "Food"]
         cosm = [a["name"] for a in allergens if a["group"] == "Cosmetic"]
-        parts = ([f"\u26a0\ufe0f Contains: {', '.join(food)}"] if food else []) + \
-                ([f"\u26a0\ufe0f Sensitivity ingredients: {', '.join(cosm)}"] if cosm else [])
+        parts = ([f"Contains: {', '.join(food)}"] if food else []) + \
+                ([f"Sensitivity ingredients: {', '.join(cosm)}"] if cosm else [])
         return {"found": bool(text), "header": "", "side": None, "text": text, "contains_statement": "",
                 "may_contain": "", "scope": "ingredients", "allergens": allergens, "names": food + cosm,
                 "food_names": food, "cosmetic_names": cosm, "traces": [], "recorded": True, "note": "",
-                "summary": "  |  ".join(parts) if parts else "\u2705 No Major Common Allergens Detected",
+                "summary": "  |  ".join(parts) if parts else "No Major Common Allergens Detected",
                 "level": "warn" if parts else "good"}
     return {"found": False, "header": "", "side": None, "text": "", "contains_statement": "", "may_contain": "",
             "scope": "none", "allergens": [], "names": [], "food_names": [], "cosmetic_names": [], "traces": [],
             "recorded": False, "note": "", "level": "neutral",
-            "summary": "\u2139\ufe0f Ingredient scan was not recorded for this scan"}
+            "summary": "Ingredient scan was not recorded for this scan"}
 
 
 def parse_inspection_safety(insp: dict) -> dict:
@@ -2169,6 +2198,12 @@ def parse_inspection_safety(insp: dict) -> dict:
     msg = {"SAFE": "SAFE TO USE", "EXPIRED": "PAST EXPIRY DATE. DO NOT USE."}.get(
         status, "EXPIRY DATE NOT READABLE \u2014 Please verify manually.")
     return {"status": status, "is_safe": {"SAFE": True, "EXPIRED": False}.get(status), "message": msg}
+
+
+def parse_inspection_fssai(insp: dict):
+    """FSSAI facility-check result stored with an inspection, or None for scans made before this feature."""
+    fs = _safe_json(insp.get("diagnostics_json"), {}).get("fssai")
+    return fs if isinstance(fs, dict) and fs.get("status") else None
 
 
 HISTORY_SORTS = ["Newest first", "Oldest first", "Highest score", "Lowest score", "Product A\u2013Z"]
@@ -2193,7 +2228,8 @@ def search_scan_history(query: str = "", compliance: str = "All", expiry: str = 
     elif allergen == "No allergens detected":
         rows = [r for r in rows if not (r.get("allergens_text") or "").strip()]
     elif allergen and allergen != "All":
-        rows = [r for r in rows if allergen.lower() in (r.get("allergens_text") or "").lower()]
+        wanted_names = {allergen.lower()} | {n.lower() for n in _LEGACY_FILTER_NAMES.get(allergen, [])}
+        rows = [r for r in rows if wanted_names & {a.strip().lower() for a in (r.get("allergens_text") or "").split(",")}]
     if date_from:
         rows = [r for r in rows if (r.get("timestamp") or "")[:10] >= str(date_from)]
     if date_to:
